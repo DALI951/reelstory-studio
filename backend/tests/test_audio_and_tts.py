@@ -14,7 +14,13 @@ from app.services.audio_pipeline import (
     parse_offset_seconds,
     select_best_window_for_speaker,
 )
-from app.services.reel_ingest import download_reel, validate_reel_url
+from app.services.reel_ingest import (
+    build_yt_dlp_strategies,
+    detect_video_platform,
+    download_reel,
+    extract_clean_url,
+    validate_reel_url,
+)
 from app.services.render_runner import build_remotion_command
 from app.services.tts import get_tts_provider
 from app.services.tts.edge_free import EdgeFreeTTSProvider
@@ -88,8 +94,37 @@ def test_single_speaker_graceful_fallback_without_api_key(tmp_path: Path) -> Non
 
 
 def test_validate_reel_url_rejects_invalid() -> None:
-    with pytest.raises(ValueError, match="Invalid Reel URL"):
+    with pytest.raises(ValueError, match="Invalid video URL"):
         validate_reel_url("not-a-valid-url")
+
+
+def test_auto_detect_instagram_tiktok_and_youtube_shorts(tmp_path: Path) -> None:
+    # Raw share text with extra captions and trailing punctuation
+    ig = extract_clean_url("Watch this!! https://www.instagram.com/reel/C8Test123/?igsh=xyz.")
+    tt = extract_clean_url("Check out this TikTok: https://vm.tiktok.com/ZM8AbCdEf/!")
+    yt = extract_clean_url("OMG https://youtube.com/shorts/dQw4w9WgXcQ?feature=share)")
+
+    assert ig == "https://www.instagram.com/reel/C8Test123/?igsh=xyz"
+    assert tt == "https://vm.tiktok.com/ZM8AbCdEf/"
+    assert yt == "https://youtube.com/shorts/dQw4w9WgXcQ?feature=share"
+
+    assert detect_video_platform(ig) == "instagram"
+    assert detect_video_platform(tt) == "tiktok"
+    assert detect_video_platform("https://www.tiktok.com/@creator/video/739000123456") == "tiktok"
+    assert detect_video_platform(yt) == "youtube_shorts"
+    assert detect_video_platform("https://youtu.be/dQw4w9WgXcQ") == "youtube_shorts"
+
+    tt_strats = build_yt_dlp_strategies(tt, "tiktok", tmp_path / "out.mp4")
+    yt_strats = build_yt_dlp_strategies(yt, "youtube_shorts", tmp_path / "out.mp4")
+    assert len(tt_strats) >= 2
+    assert len(yt_strats) >= 2
+    assert any("player_client=android" in arg for arg in yt_strats[0])
+
+    # Verify mock ingest works seamlessly for TikTok & YouTube Shorts
+    tt_ingested = download_reel(tt, tmp_path / "tt", mock_mode=True)
+    yt_ingested = download_reel(yt, tmp_path / "yt", mock_mode=True)
+    assert tt_ingested.platform == "tiktok"
+    assert yt_ingested.platform == "youtube_shorts"
 
 
 @pytest.mark.asyncio

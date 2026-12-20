@@ -82,7 +82,7 @@ class JobQueueManager:
         provider = get_tts_provider(provider_name, self.settings)
 
         try:
-            self.store.update_job(job_id, status="running", progress=8, stage="Downloading Reel")
+            self.store.update_job(job_id, status="running", progress=8, stage="Detecting platform & downloading video")
             ingested = await asyncio.to_thread(
                 download_reel,
                 request.reel_url,
@@ -90,7 +90,12 @@ class JobQueueManager:
                 mock_mode=self.settings.mock_mode,
             )
 
-            self.store.update_job(job_id, progress=24, stage="Extracting speaker voice samples")
+            platform_label = ingested.platform.replace("_", " ").title()
+            self.store.update_job(
+                job_id,
+                progress=24,
+                stage=f"Extracting speaker voice samples ({platform_label})",
+            )
             speaker_clips = await asyncio.to_thread(
                 extract_speaker_voice_clips,
                 ingested.audio_path,
@@ -107,6 +112,7 @@ class JobQueueManager:
                 message_count=request.message_count,
                 extra_instructions=request.extra_instructions,
                 settings=self.settings,
+                platform=ingested.platform,
             )
             self.store.update_job(job_id, title=script.chat_title)
 

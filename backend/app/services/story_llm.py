@@ -106,8 +106,9 @@ def generate_reel_continuation(
     message_count: int,
     extra_instructions: Optional[str],
     settings: Settings,
+    platform: str = "instagram",
 ) -> StoryScript:
-    """Watch the downloaded Reel with Gemini multimodal video understanding and write a chat continuation."""
+    """Watch the downloaded short video (Instagram Reel / TikTok / YouTube Short) and write a chat continuation."""
     if settings.mock_mode:
         return _mock_reel_continuation_script(tone, speaker_clips, message_count)
 
@@ -126,14 +127,19 @@ def generate_reel_continuation(
             f"{c.speaker_label} ({c.gender_hint}, {c.duration_sec:.1f}s sample)"
             for c in speaker_clips
         ) or "spk_1 (single speaker)"
+        platform_label = {
+            "instagram": "Instagram Reel",
+            "tiktok": "TikTok video",
+            "youtube_shorts": "YouTube Short",
+        }.get(platform, "short video")
 
         prompt_text = (
-            "Watch this Instagram Reel carefully — every spoken line, visual reveal, and emotional beat. "
+            f"Watch this {platform_label} carefully — every spoken line, visual reveal, and emotional beat. "
             f"Write a gripping, natural {tone} continuation formatted as a rapid-fire smartphone text message conversation "
             f"of exactly {message_count} short messages.\n"
-            f"Detected speaker reference clips from the Reel: {speaker_summary}.\n"
+            f"Detected speaker reference clips from the video: {speaker_summary}.\n"
             "Rules:\n"
-            "1. Map each character to a speaker_label (e.g. spk_1, spk_2) matching the Reel voices.\n"
+            "1. Map each character to a speaker_label (e.g. spk_1, spk_2) matching the video's voices.\n"
             "2. Keep each message punchy (5-18 words) so TTS voiceover pacing feels snappy.\n"
             "3. Assign the primary responder to side='left' and the POV protagonist to side='right'.\n"
             "4. End on a killer twist, punchline, or cliffhanger.\n"

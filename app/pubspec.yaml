@@ -1,5 +1,5 @@
 name: reelstory_studio
-description: ReelStory Studio - AI Story-to-Video app for Continue a Reel and Create Story from Prompt.
+description: ReelStory Studio - AI Story-to-Video app for Instagram Reels, TikTok, YouTube Shorts, and custom chat stories.
 publish_to: "none"
 version: 1.0.0+1
 
@@ -12,6 +12,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   file_picker: ^8.1.4
   http: ^1.2.2
+  package_info_plus: ^8.1.2
+  path_provider: ^2.1.5
   share_plus: ^10.1.2
   shared_preferences: ^2.3.2
   url_launcher: ^6.3.1
