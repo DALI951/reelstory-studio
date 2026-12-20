@@ -145,11 +145,21 @@ class UpdateService {
           }
         }
       } else if (defaultTargetPlatform == TargetPlatform.windows) {
+        // Prefer Setup .exe installer over portable .zip
         for (final asset in assets) {
           final name = (asset['name'] as String? ?? '').toLowerCase();
-          if (name.endsWith('.zip') || name.endsWith('.exe')) {
+          if (name.endsWith('.exe')) {
             matchedAsset = asset;
             break;
+          }
+        }
+        if (matchedAsset == null) {
+          for (final asset in assets) {
+            final name = (asset['name'] as String? ?? '').toLowerCase();
+            if (name.endsWith('.zip')) {
+              matchedAsset = asset;
+              break;
+            }
           }
         }
       }
@@ -239,6 +249,43 @@ class UpdateService {
       'path': apkFile.path,
     });
   }
+
+  Future<void> downloadAndRunWindowsInstaller({
+    required String downloadUrl,
+    required void Function(double progress) onProgress,
+  }) async {
+    final request = http.Request('GET', Uri.parse(downloadUrl));
+    final response = await request.send();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('Installer download failed (HTTP ${response.statusCode})');
+    }
+
+    final cacheDir = await getTemporaryDirectory();
+    final exeFile = File('${cacheDir.path}\\ReelStory-Studio-Setup.exe');
+    final sink = exeFile.openWrite();
+    final totalBytes = response.contentLength ?? 0;
+    var received = 0;
+
+    try {
+      await for (final chunk in response.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        if (totalBytes > 0) {
+          onProgress((received / totalBytes).clamp(0.0, 1.0));
+        }
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+
+    await Process.start(
+      exeFile.path,
+      ['/SILENT', '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS'],
+      mode: ProcessStartMode.detached,
+    );
+    exit(0);
+  }
 }
 
 class _UpdateDialog extends StatefulWidget {
@@ -286,6 +333,33 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       return;
     }
 
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.windows &&
+        widget.release.downloadUrl != null &&
+        widget.release.downloadUrl!.toLowerCase().endsWith('.exe')) {
+      setState(() {
+        _downloading = true;
+        _progress = 0;
+        _error = null;
+      });
+      try {
+        await UpdateService().downloadAndRunWindowsInstaller(
+          downloadUrl: widget.release.downloadUrl!,
+          onProgress: (p) {
+            if (mounted) setState(() => _progress = p);
+          },
+        );
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _downloading = false;
+            _error = e.toString();
+          });
+        }
+      }
+      return;
+    }
+
     final uri = Uri.parse(url);
     await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (mounted) Navigator.of(context).pop();
@@ -317,7 +391,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               const SizedBox(height: 6),
               Text(
                 _progress > 0
-                    ? 'Downloading APK… ${(_progress * 100).toStringAsFixed(0)}%'
+                    ? 'Downloading installer… ${(_progress * 100).toStringAsFixed(0)}%'
                     : 'Downloading update…',
               ),
             ],
