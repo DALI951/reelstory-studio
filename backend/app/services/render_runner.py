@@ -144,6 +144,7 @@ def render_video_from_manifest(
     skip_render: bool = False,
 ) -> Path:
     """Invoke Remotion 4 CLI to render `ChatStoryVideo` and optionally stitch the original Reel."""
+    work_dir.mkdir(parents=True, exist_ok=True)
     final_output_mp4.parent.mkdir(parents=True, exist_ok=True)
     if skip_render:
         # Lightweight placeholder for unit tests that validate pipeline + manifest without Chromium
