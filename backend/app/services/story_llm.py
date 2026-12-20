@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 def _mock_reel_continuation_script(
     tone: str,
     speaker_clips: list[ExtractedSpeakerClip],
-    message_count: int,
+    message_count: Optional[int],
 ) -> StoryScript:
     spk1 = speaker_clips[0].speaker_label if speaker_clips else "spk_1"
     spk2 = speaker_clips[1].speaker_label if len(speaker_clips) > 1 else spk1
@@ -39,7 +39,8 @@ def _mock_reel_continuation_script(
         ScriptLine(character_id="char_1", text="Hold on... someone just texted me from your number.", emotion="terrified"),
         ScriptLine(character_id="char_2", text="Maya, my phone is literally in my hand on the dashboard.", emotion="shocked"),
     ]
-    selected = template_lines[: max(2, min(message_count, len(template_lines)))]
+    target = message_count or len(template_lines)
+    selected = [template_lines[i % len(template_lines)] for i in range(max(1, target))]
     return StoryScript(chat_title="Maya", characters=characters, lines=selected)
 
 
@@ -47,7 +48,7 @@ def _mock_prompt_story_script(
     prompt: str,
     characters_in: list[CharacterInput],
     tone: str,
-    message_count: int,
+    message_count: Optional[int],
 ) -> StoryScript:
     chars: list[ScriptCharacter] = []
     for idx, c in enumerate(characters_in):
@@ -72,10 +73,10 @@ def _mock_prompt_story_script(
         "Too late. They already know we found out.",
     ]
     lines: list[ScriptLine] = []
-    count = max(2, min(message_count, len(sample_texts)))
+    count = max(1, message_count or len(sample_texts))
     for i in range(count):
         char = chars[i % len(chars)]
-        lines.append(ScriptLine(character_id=char.id, text=sample_texts[i], emotion=tone))
+        lines.append(ScriptLine(character_id=char.id, text=sample_texts[i % len(sample_texts)], emotion=tone))
 
     left_char = next((c for c in chars if c.side == "left"), chars[0])
     chat_title = left_char.name if len(chars) <= 2 else f"{left_char.name} & {len(chars) - 1} others"
@@ -103,7 +104,7 @@ def generate_reel_continuation(
     video_path: Path,
     speaker_clips: list[ExtractedSpeakerClip],
     tone: str,
-    message_count: int,
+    message_count: Optional[int],
     extra_instructions: Optional[str],
     settings: Settings,
     platform: str = "instagram",
@@ -114,7 +115,7 @@ def generate_reel_continuation(
 
     if not settings.gemini_api_key:
         raise RuntimeError(
-            "GEMINI_API_KEY is required when MOCK_MODE=false. Set it in .env or enable MOCK_MODE=true."
+            "GEMINI_API_KEY is not set. Add it in Settings -> API Keys (or paste a custom script in Create Story)."
         )
 
     from google import genai
@@ -132,15 +133,20 @@ def generate_reel_continuation(
             "tiktok": "TikTok video",
             "youtube_shorts": "YouTube Short",
         }.get(platform, "short video")
+        length_rule = (
+            f"of approximately {message_count} short messages"
+            if message_count
+            else "using as many messages as needed to tell the full, complete, satisfying story with no artificial cutoff"
+        )
 
         prompt_text = (
             f"Watch this {platform_label} carefully — every spoken line, visual reveal, and emotional beat. "
             f"Write a gripping, natural {tone} continuation formatted as a rapid-fire smartphone text message conversation "
-            f"of exactly {message_count} short messages.\n"
+            f"{length_rule}.\n"
             f"Detected speaker reference clips from the video: {speaker_summary}.\n"
             "Rules:\n"
             "1. Map each character to a speaker_label (e.g. spk_1, spk_2) matching the video's voices.\n"
-            "2. Keep each message punchy (5-18 words) so TTS voiceover pacing feels snappy.\n"
+            "2. Keep each message punchy (5-20 words) so TTS voiceover pacing feels snappy.\n"
             "3. Assign the primary responder to side='left' and the POV protagonist to side='right'.\n"
             "4. End on a killer twist, punchline, or cliffhanger.\n"
         )
@@ -178,7 +184,7 @@ def generate_story_from_prompt(
     prompt: str,
     characters: list[CharacterInput],
     tone: str,
-    message_count: int,
+    message_count: Optional[int],
     settings: Settings,
 ) -> StoryScript:
     """Generate a structured multi-turn chat story from a text prompt using Gemini Interactions API."""
@@ -187,7 +193,7 @@ def generate_story_from_prompt(
 
     if not settings.gemini_api_key:
         raise RuntimeError(
-            "GEMINI_API_KEY is required when MOCK_MODE=false. Set it in .env or enable MOCK_MODE=true."
+            "GEMINI_API_KEY is not set. Add it in Settings -> API Keys, or use 'Bring Your Own AI / Custom Script' mode for free without an API key."
         )
 
     from google import genai
@@ -197,13 +203,18 @@ def generate_story_from_prompt(
         f"- id=char_{i + 1}, name={c.name}, gender={c.gender}, side={c.side}"
         for i, c in enumerate(characters)
     )
+    length_rule = (
+        f"of approximately {message_count} messages"
+        if message_count
+        else "with as many messages as needed to tell the full, complete story naturally (no message limit)"
+    )
     user_input = (
-        f"Write a {tone} viral short-form text message story of {message_count} messages based on this premise:\n"
+        f"Write a {tone} viral short-form text message story {length_rule} based on this premise:\n"
         f"{prompt}\n\n"
         f"Use these exact characters:\n{char_lines}\n\n"
         "Rules:\n"
         "1. Keep every message natural, readable, and spoken-friendly (no markdown or stage directions inside text).\n"
-        "2. Each message should be 5-20 words for crisp vertical video pacing.\n"
+        "2. Each message should be 5-22 words for crisp vertical video pacing.\n"
         "3. Build tension or comedy quickly and land a memorable ending."
     )
 

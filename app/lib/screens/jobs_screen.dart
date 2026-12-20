@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -7,92 +5,47 @@ import 'package:video_player/video_player.dart';
 
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/job_monitor_service.dart';
 import '../theme/studio_theme.dart';
 
 class JobsScreen extends StatefulWidget {
   const JobsScreen({
     super.key,
     required this.backendUrl,
-    this.isActive = true,
+    required this.jobMonitor,
+    required this.onOpenSettings,
   });
 
   final String backendUrl;
-  final bool isActive;
+  final JobMonitorService jobMonitor;
+  final VoidCallback onOpenSettings;
 
   @override
   State<JobsScreen> createState() => _JobsScreenState();
 }
 
 class _JobsScreenState extends State<JobsScreen> {
-  List<JobItem> _jobs = [];
-  bool _loading = false;
-  String? _error;
-  Timer? _pollTimer;
-
   @override
   void initState() {
     super.initState();
-    if (widget.isActive) {
-      _startPolling();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant JobsScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isActive && !oldWidget.isActive) {
-      _startPolling();
-    } else if (!widget.isActive && oldWidget.isActive) {
-      _stopPolling();
-    } else if (widget.isActive && oldWidget.backendUrl != widget.backendUrl) {
-      _fetchJobs();
-    }
-  }
-
-  void _startPolling() {
-    _stopPolling();
-    if (_jobs.isEmpty) {
-      _loading = true;
-    }
-    _fetchJobs();
-    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => _fetchJobs());
-  }
-
-  void _stopPolling() {
-    _pollTimer?.cancel();
-    _pollTimer = null;
+    widget.jobMonitor.addListener(_onUpdate);
   }
 
   @override
   void dispose() {
-    _stopPolling();
+    widget.jobMonitor.removeListener(_onUpdate);
     super.dispose();
   }
 
-  Future<void> _fetchJobs() async {
-    try {
-      final api = ReelStoryApiClient(baseUrl: widget.backendUrl);
-      final list = await api.listJobs();
-      if (!mounted) return;
-      setState(() {
-        _jobs = list;
-        _loading = false;
-        _error = null;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = e.toString();
-      });
-    }
+  void _onUpdate() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _deleteJob(String jobId) async {
     try {
       final api = ReelStoryApiClient(baseUrl: widget.backendUrl);
       await api.deleteJob(jobId);
-      await _fetchJobs();
+      await widget.jobMonitor.refreshNow();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -133,40 +86,85 @@ class _JobsScreenState extends State<JobsScreen> {
   @override
   Widget build(BuildContext context) {
     final api = ReelStoryApiClient(baseUrl: widget.backendUrl);
+    final jobs = widget.jobMonitor.jobs;
+    final error = widget.jobMonitor.lastError;
 
-    if (_loading) {
+    if (widget.jobMonitor.loading && jobs.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
 
     return RefreshIndicator(
-      onRefresh: _fetchJobs,
-      child: _jobs.isEmpty
+      onRefresh: widget.jobMonitor.refreshNow,
+      child: jobs.isEmpty
           ? ListView(
               padding: const EdgeInsets.all(24),
               children: [
-                const SizedBox(height: 60),
-                const Icon(Icons.video_library_outlined, size: 64),
+                const StudioHeroBanner(
+                  badgeText: 'BACKGROUND RENDER QUEUE',
+                  title: 'Render Jobs',
+                  subtitle:
+                      'Jobs run in the background — you can switch tabs or minimize the app and you will receive a notification the moment your video is ready.',
+                  icon: Icons.movie_filter_rounded,
+                ),
+                const SizedBox(height: 36),
+                Icon(
+                  error != null
+                      ? Icons.cloud_off_rounded
+                      : Icons.video_library_outlined,
+                  size: 64,
+                  color: StudioTheme.textSecondary,
+                ),
                 const SizedBox(height: 16),
                 Text(
-                  _error != null
-                      ? 'Unable to reach backend'
-                      : 'No render jobs yet',
+                  error != null ? 'Engine Not Connected' : 'No Render Jobs Yet',
                   textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: StudioTheme.textPrimary,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  _error ??
-                      'Create a story or continue an Instagram Reel to see live render progress here.',
+                  error != null
+                      ? 'Open Settings to start the built-in PC engine or scan Wi-Fi from your phone.'
+                      : 'Paste a short video link in Continue or paste an AI script in Create to start rendering.',
                   textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: StudioTheme.textSecondary,
+                    height: 1.4,
+                  ),
                 ),
+                if (error != null) ...[
+                  const SizedBox(height: 20),
+                  Center(
+                    child: FilledButton.icon(
+                      onPressed: widget.onOpenSettings,
+                      icon: const Icon(Icons.settings_rounded),
+                      label: const Text('Open Engine Settings'),
+                    ),
+                  ),
+                ],
               ],
             )
           : ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: _jobs.length,
+              padding: const EdgeInsets.all(20),
+              itemCount: jobs.length + 1,
               itemBuilder: (context, index) {
-                final job = _jobs[index];
+                if (index == 0) {
+                  return const Padding(
+                    padding: EdgeInsets.only(bottom: 16),
+                    child: StudioHeroBanner(
+                      badgeText: 'BACKGROUND RENDER QUEUE',
+                      title: 'Render Jobs',
+                      subtitle:
+                          'Runs automatically in the background and notifies you when each 9:16 video finishes.',
+                      icon: Icons.movie_filter_rounded,
+                    ),
+                  );
+                }
+
+                final job = jobs[index - 1];
                 final fullVideoUrl = job.outputVideoUrl != null
                     ? api.resolveOutputUrl(job.outputVideoUrl!)
                     : null;
@@ -184,18 +182,21 @@ class _JobsScreenState extends State<JobsScreen> {
                               job.mode == 'continue_reel'
                                   ? Icons.smart_display_outlined
                                   : Icons.chat_bubble_outline,
+                              color: StudioTheme.accentCyan,
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 10),
                             Expanded(
                               child: Text(
                                 job.title ?? job.jobId,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleMedium
-                                    ?.copyWith(fontWeight: FontWeight.bold),
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: StudioTheme.textPrimary,
+                                ),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
+                            const SizedBox(width: 8),
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
@@ -236,30 +237,39 @@ class _JobsScreenState extends State<JobsScreen> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         Text(
                           '${job.stage} • ${job.theme} • ${job.progress}%',
-                          style: Theme.of(context).textTheme.bodySmall,
+                          style: const TextStyle(
+                            color: StudioTheme.textSecondary,
+                            fontSize: 13,
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                        LinearProgressIndicator(
-                          value: job.isFailed ? 1.0 : job.progress / 100.0,
-                          color: job.isFailed
-                              ? Theme.of(context).colorScheme.error
-                              : null,
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            minHeight: 7,
+                            value: job.isFailed ? 1.0 : job.progress / 100.0,
+                            color: job.isFailed
+                                ? StudioTheme.dangerCoral
+                                : (job.isCompleted
+                                    ? StudioTheme.accentEmerald
+                                    : StudioTheme.accentCyan),
+                          ),
                         ),
                         if (job.error != null) ...[
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           Text(
                             job.error!,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                              fontSize: 12,
+                            style: const TextStyle(
+                              color: StudioTheme.dangerCoral,
+                              fontSize: 12.5,
                             ),
                           ),
                         ],
                         if (job.isCompleted && fullVideoUrl != null) ...[
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 14),
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,
@@ -267,18 +277,18 @@ class _JobsScreenState extends State<JobsScreen> {
                               FilledButton.icon(
                                 onPressed: () =>
                                     _openPreviewModal(job, fullVideoUrl),
-                                icon: const Icon(Icons.play_arrow),
+                                icon: const Icon(Icons.play_arrow_rounded),
                                 label: const Text('Preview 9:16'),
                               ),
                               OutlinedButton.icon(
                                 onPressed: () => _openVideoUrl(fullVideoUrl),
-                                icon: const Icon(Icons.download),
+                                icon: const Icon(Icons.download_rounded),
                                 label: const Text('Download'),
                               ),
                               OutlinedButton.icon(
                                 onPressed: () =>
                                     _shareVideoUrl(job, fullVideoUrl),
-                                icon: const Icon(Icons.share),
+                                icon: const Icon(Icons.share_rounded),
                                 label: const Text('Share'),
                               ),
                             ],
@@ -423,7 +433,7 @@ class _VideoPreviewDialogState extends State<_VideoPreviewDialog> {
                                       ),
                                       const SizedBox(height: 12),
                                       const Text(
-                                        'Inline video preview is unavailable on this platform.',
+                                        'Inline preview is unavailable on this OS. Click below to open in your system player.',
                                         textAlign: TextAlign.center,
                                         style: TextStyle(color: Colors.white),
                                       ),

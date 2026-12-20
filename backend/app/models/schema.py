@@ -86,8 +86,8 @@ class ScriptLine(BaseModel):
 
 class StoryScript(BaseModel):
     chat_title: str = Field(description="Contact name or group chat title displayed in header.")
-    characters: list[ScriptCharacter] = Field(min_length=1, max_length=6)
-    lines: list[ScriptLine] = Field(min_length=2, max_length=30)
+    characters: list[ScriptCharacter] = Field(min_length=1, max_length=12)
+    lines: list[ScriptLine] = Field(min_length=1)
 
 
 # ---------------------------------------------------------------------------
@@ -128,33 +128,49 @@ class CharacterInput(BaseModel):
 
 
 class ContinueReelRequest(BaseModel):
-    reel_url: str = Field(min_length=8, description="Instagram Reel URL to download and continue.")
+    reel_url: str = Field(min_length=8, description="Instagram Reel, TikTok, or YouTube Short URL.")
     theme: ChatTheme = "imessage"
     tone: str = Field(default="dramatic", max_length=80)
     stitch_original_reel: bool = False
     tts_provider: Optional[TTSProviderName] = None
-    extra_instructions: Optional[str] = Field(default=None, max_length=500)
-    message_count: int = Field(default=8, ge=3, le=20)
+    extra_instructions: Optional[str] = Field(default=None, max_length=2000)
+    message_count: Optional[int] = Field(default=None, ge=1)
     background_video: Optional[str] = None
     skip_render: bool = False
 
 
 class CreateStoryRequest(BaseModel):
-    prompt: str = Field(min_length=5, max_length=2000)
+    prompt: str = Field(min_length=5, max_length=8000)
     characters: list[CharacterInput] = Field(
         default_factory=lambda: [
             CharacterInput(name="Maya", gender="female", side="left"),
             CharacterInput(name="Alex", gender="male", side="right"),
         ],
         min_length=1,
-        max_length=6,
+        max_length=12,
     )
     theme: ChatTheme = "imessage"
     tone: str = Field(default="dramatic", max_length=80)
     tts_provider: Optional[TTSProviderName] = None
-    message_count: int = Field(default=8, ge=3, le=20)
+    message_count: Optional[int] = Field(default=None, ge=1)
     background_video: Optional[str] = None
     skip_render: bool = False
+
+
+class CreateFromScriptRequest(BaseModel):
+    raw_script: str = Field(min_length=5, description="JSON or `Name: message` dialogue of unlimited length.")
+    chat_title: Optional[str] = Field(default=None, max_length=80)
+    characters: list[CharacterInput] = Field(default_factory=list, max_length=12)
+    theme: ChatTheme = "imessage"
+    tts_provider: Optional[TTSProviderName] = None
+    background_video: Optional[str] = None
+    skip_render: bool = False
+
+
+class UpdateKeysRequest(BaseModel):
+    gemini_api_key: Optional[str] = None
+    elevenlabs_api_key: Optional[str] = None
+    gemini_model: Optional[str] = None
 
 
 class JobRecord(BaseModel):

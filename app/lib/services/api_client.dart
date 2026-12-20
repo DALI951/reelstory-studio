@@ -52,7 +52,7 @@ class ReelStoryApiClient {
     required bool stitchOriginalReel,
     required String ttsProvider,
     String? extraInstructions,
-    int messageCount = 8,
+    int? messageCount,
   }) async {
     final resp = await _client
         .post(
@@ -66,7 +66,7 @@ class ReelStoryApiClient {
             'tts_provider': ttsProvider,
             if (extraInstructions != null && extraInstructions.trim().isNotEmpty)
               'extra_instructions': extraInstructions.trim(),
-            'message_count': messageCount,
+            if (messageCount != null) 'message_count': messageCount,
           }),
         )
         .timeout(const Duration(seconds: 15));
@@ -80,7 +80,7 @@ class ReelStoryApiClient {
     required String theme,
     required String tone,
     required String ttsProvider,
-    int messageCount = 8,
+    int? messageCount,
   }) async {
     final resp = await _client
         .post(
@@ -92,12 +92,116 @@ class ReelStoryApiClient {
             'theme': theme,
             'tone': tone,
             'tts_provider': ttsProvider,
-            'message_count': messageCount,
+            if (messageCount != null) 'message_count': messageCount,
           }),
         )
         .timeout(const Duration(seconds: 15));
     _ensureSuccess(resp);
     return JobItem.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
+  }
+
+  Future<JobItem> submitCreateFromScript({
+    required String rawScript,
+    required List<CharacterDraft> characters,
+    required String theme,
+    required String ttsProvider,
+    String? chatTitle,
+  }) async {
+    final resp = await _client
+        .post(
+          _uri('/api/jobs/create-from-script'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'raw_script': rawScript.trim(),
+            if (chatTitle != null && chatTitle.trim().isNotEmpty)
+              'chat_title': chatTitle.trim(),
+            'characters': characters.map((c) => c.toJson()).toList(),
+            'theme': theme,
+            'tts_provider': ttsProvider,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    _ensureSuccess(resp);
+    return JobItem.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
+  }
+
+  Future<Map<String, dynamic>> getKeyStatus() async {
+    final resp = await _client
+        .get(_uri('/api/config/keys'))
+        .timeout(const Duration(seconds: 10));
+    _ensureSuccess(resp);
+    return jsonDecode(resp.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> saveKeys({
+    String? geminiApiKey,
+    String? elevenLabsApiKey,
+    String? geminiModel,
+  }) async {
+    final resp = await _client
+        .post(
+          _uri('/api/config/keys'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            if (geminiApiKey != null) 'gemini_api_key': geminiApiKey,
+            if (elevenLabsApiKey != null) 'elevenlabs_api_key': elevenLabsApiKey,
+            if (geminiModel != null) 'gemini_model': geminiModel,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    _ensureSuccess(resp);
+    return jsonDecode(resp.body) as Map<String, dynamic>;
+  }
+
+  /// Generates the Master AI Prompt locally (works even offline!) so users can
+  /// paste it into ChatGPT, Gemini, or Claude and bring the result right back.
+  static String buildMasterAiPrompt({
+    required String topic,
+    required String tone,
+    required List<CharacterDraft> characters,
+  }) {
+    final cast = characters.isEmpty
+        ? [
+            CharacterDraft(name: 'Maya', gender: 'female', side: 'left'),
+            CharacterDraft(name: 'Alex', gender: 'male', side: 'right'),
+          ]
+        : characters;
+
+    final castList = List.generate(cast.length, (i) {
+      final c = cast[i];
+      return {
+        'id': 'char_${i + 1}',
+        'name': c.name.trim().isEmpty ? 'Person ${i + 1}' : c.name.trim(),
+        'gender': c.gender,
+        'side': c.side,
+      };
+    });
+
+    final castJson = const JsonEncoder.withIndent('  ').convert(castList);
+    final topicLine = topic.trim().isEmpty
+        ? 'Story idea: [TYPE YOUR STORY IDEA HERE]'
+        : 'Story idea: ${topic.trim()}';
+
+    return '''You are writing a viral vertical 9:16 text-message chat story for ReelStory Studio.
+$topicLine
+Tone: $tone
+
+RULES:
+1. Return ONLY valid JSON matching the exact schema below (no extra text before or after).
+2. There is NO message limit — write as many messages as needed to tell the complete story with tension, twists, and a satisfying ending.
+3. Keep each message punchy (4-22 words) and natural to speak aloud via text-to-speech.
+4. No markdown formatting or stage directions inside message text.
+5. Keep character_id aligned with the characters array below.
+
+EXACT JSON FORMAT:
+{
+  "chat_title": "${castList.first['name']}",
+  "characters": $castJson,
+  "lines": [
+    {"character_id": "char_1", "text": "Wait... did you just hear that upstairs?", "emotion": "nervous"},
+    {"character_id": "char_2", "text": "I am 20 minutes away. Nobody should be inside.", "emotion": "shocked"}
+  ]
+}''';
   }
 
   Future<List<JobItem>> listJobs({int limit = 50}) async {

@@ -51,16 +51,46 @@ def _stage_media_for_remotion(
     return props, stage_dir
 
 
+def _detect_browser_executable() -> str | None:
+    env_browser = os.environ.get("REMOTION_CHROME_EXECUTABLE", "").strip()
+    if env_browser and Path(env_browser).exists():
+        return env_browser
+    candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/google-chrome",
+    ]
+    for path in candidates:
+        if Path(path).exists():
+            return path
+    return None
+
+
 def build_remotion_command(
     *,
     props_path: Path,
     output_mp4: Path,
     concurrency: int | None = None,
+    renderer_dir: Path | None = None,
 ) -> list[str]:
-    npx_bin = shutil.which("npx") or "npx"
+    node_bin = shutil.which("node")
+    cli_js = (
+        renderer_dir / "node_modules" / "@remotion" / "cli" / "remotion-cli.js"
+        if renderer_dir is not None
+        else None
+    )
+    if node_bin and cli_js is not None and cli_js.exists():
+        prefix = [node_bin, str(cli_js)]
+    else:
+        npx_bin = shutil.which("npx") or "npx"
+        prefix = [npx_bin, "remotion"]
+
     cmd = [
-        npx_bin,
-        "remotion",
+        *prefix,
         "render",
         "src/index.ts",
         "ChatStoryVideo",
@@ -70,6 +100,9 @@ def build_remotion_command(
         "--audio-codec=aac",
         "--pixel-format=yuv420p",
     ]
+    browser = _detect_browser_executable()
+    if browser:
+        cmd.append(f"--browser-executable={browser}")
     if concurrency and concurrency > 0:
         cmd.append(f"--concurrency={concurrency}")
     return cmd
@@ -166,6 +199,7 @@ def render_video_from_manifest(
             props_path=props_path,
             output_mp4=continuation_mp4,
             concurrency=int(os.environ.get("REMOTION_CONCURRENCY", "2")),
+            renderer_dir=renderer_dir,
         )
         proc = subprocess.run(
             cmd,

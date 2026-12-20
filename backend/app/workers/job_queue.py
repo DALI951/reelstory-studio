@@ -13,6 +13,7 @@ from app.db import JobStore
 from app.models.schema import (
     CharacterSpec,
     ContinueReelRequest,
+    CreateFromScriptRequest,
     CreateStoryRequest,
     ExtractedSpeakerClip,
     JobRecord,
@@ -20,8 +21,10 @@ from app.models.schema import (
     TTSProviderName,
 )
 from app.services.audio_pipeline import extract_speaker_voice_clips
+from app.services.parkour_fetcher import generate_starter_parkour_clip
 from app.services.reel_ingest import download_reel
 from app.services.render_runner import render_video_from_manifest
+from app.services.script_parser import parse_custom_script
 from app.services.story_llm import generate_reel_continuation, generate_story_from_prompt
 from app.services.timeline_builder import SynthesizedLine, build_render_manifest
 from app.services.tts import get_tts_provider
@@ -64,6 +67,32 @@ class JobQueueManager:
         self._tasks[job_id] = task
         task.add_done_callback(lambda _: self._tasks.pop(job_id, None))
         return record
+
+    def submit_create_from_script(self, request: CreateFromScriptRequest) -> JobRecord:
+        job_id = f"job_{uuid.uuid4().hex[:10]}"
+        record = self.store.create_job(
+            job_id=job_id,
+            mode="create_story",
+            theme=request.theme,
+            request_payload=request.model_dump(mode="json"),
+            title=(request.chat_title or "Custom Script Story").strip(),
+        )
+        task = asyncio.create_task(self._run_create_from_script(job_id, request))
+        self._tasks[job_id] = task
+        task.add_done_callback(lambda _: self._tasks.pop(job_id, None))
+        return record
+
+    def _ensure_parkour_available(self) -> None:
+        if any(self.settings.parkour_dir.glob("*.mp4")):
+            return
+        try:
+            generate_starter_parkour_clip(
+                self.settings.parkour_dir,
+                duration_sec=25.0,
+                mock_mode=self.settings.mock_mode,
+            )
+        except Exception as exc:
+            logger.warning("Could not auto-generate starter parkour clip: %s", exc)
 
     async def wait_for_job(self, job_id: str) -> Optional[JobRecord]:
         task = self._tasks.get(job_id)
@@ -131,6 +160,7 @@ class JobQueueManager:
             )
 
             self.store.update_job(job_id, progress=80, stage="Calculating audio-synced timeline")
+            await asyncio.to_thread(self._ensure_parkour_available)
             manifest_path = work_dir / "render_manifest.json"
             stitch_path = ingested.video_path if request.stitch_original_reel else None
             manifest = await asyncio.to_thread(
@@ -231,6 +261,7 @@ class JobQueueManager:
             )
 
             self.store.update_job(job_id, progress=78, stage="Calculating audio-synced timeline")
+            await asyncio.to_thread(self._ensure_parkour_available)
             manifest_path = work_dir / "render_manifest.json"
             manifest = await asyncio.to_thread(
                 build_render_manifest,
@@ -271,6 +302,108 @@ class JobQueueManager:
             )
         except Exception as exc:
             logger.exception("Create-Story job %s failed", job_id)
+            self.store.update_job(
+                job_id,
+                status="failed",
+                stage="Failed",
+                error=str(exc),
+            )
+        finally:
+            await provider.cleanup()
+
+    async def _run_create_from_script(self, job_id: str, request: CreateFromScriptRequest) -> None:
+        work_dir = self.settings.jobs_dir / job_id
+        work_dir.mkdir(parents=True, exist_ok=True)
+        provider_name: TTSProviderName = (
+            "mock_ci"
+            if self.settings.mock_mode
+            else (request.tts_provider or self.settings.default_story_tts_provider)
+        )
+        provider = get_tts_provider(provider_name, self.settings)
+
+        try:
+            self.store.update_job(job_id, status="running", progress=12, stage="Parsing pasted AI script")
+            script = await asyncio.to_thread(
+                parse_custom_script,
+                request.raw_script,
+                fallback_characters=request.characters or None,
+                chat_title_override=request.chat_title,
+            )
+            self.store.update_job(job_id, title=script.chat_title)
+
+            characters = [
+                CharacterSpec(
+                    id=c.id,
+                    name=c.name,
+                    gender=c.gender,
+                    side=c.side,
+                    voice_ref_path=None,
+                )
+                for c in script.characters
+            ]
+            voice_id_overrides: dict[str, str] = {}
+            for idx, req_char in enumerate(request.characters):
+                if req_char.voice_id and idx < len(characters):
+                    voice_id_overrides[characters[idx].id] = req_char.voice_id
+
+            self.store.update_job(
+                job_id,
+                progress=28,
+                stage=f"Synthesizing {len(script.lines)} messages ({provider.name})",
+            )
+            synth_lines = await self._synthesize_script_lines(
+                job_id=job_id,
+                script=script,
+                characters=characters,
+                voice_id_overrides=voice_id_overrides,
+                provider=provider,
+                audio_dir=work_dir / "tts",
+                progress_start=28,
+                progress_end=74,
+            )
+
+            self.store.update_job(job_id, progress=78, stage="Calculating audio-synced timeline")
+            await asyncio.to_thread(self._ensure_parkour_available)
+            manifest_path = work_dir / "render_manifest.json"
+            manifest = await asyncio.to_thread(
+                build_render_manifest,
+                job_id=job_id,
+                theme=request.theme,
+                chat_title=script.chat_title,
+                characters=characters,
+                synthesized_lines=synth_lines,
+                parkour_dir=self.settings.parkour_dir,
+                requested_background=request.background_video,
+                stitch_original_reel_path=None,
+                manifest_output_path=manifest_path,
+            )
+
+            self.store.update_job(
+                job_id,
+                progress=85,
+                stage="Rendering 9:16 video with Remotion",
+                manifest_path=str(manifest_path.resolve()),
+            )
+            output_mp4 = self.settings.outputs_dir / f"{job_id}.mp4"
+            await asyncio.to_thread(
+                render_video_from_manifest,
+                manifest=manifest,
+                renderer_dir=self.settings.renderer_dir,
+                work_dir=work_dir,
+                final_output_mp4=output_mp4,
+                skip_render=request.skip_render,
+            )
+
+            self.store.update_job(
+                job_id,
+                status="completed",
+                progress=100,
+                stage="Completed",
+                output_video_path=str(output_mp4.resolve()),
+                output_video_url=f"/outputs/{output_mp4.name}",
+            )
+        except Exception as exc:
+            logger.exception("Create-From-Script job %s failed", job_id)
             self.store.update_job(
                 job_id,
                 status="failed",

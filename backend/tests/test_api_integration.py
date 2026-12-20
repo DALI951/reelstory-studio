@@ -145,3 +145,45 @@ def test_create_story_end_to_end_mock_job_and_delete(test_client: TestClient) ->
     deleted = test_client.delete(f"/api/jobs/{job_id}")
     assert deleted.status_code == 200
     assert test_client.get(f"/api/jobs/{job_id}").status_code == 404
+
+
+def test_unlimited_custom_script_prompt_and_keys_api(test_client: TestClient) -> None:
+    tmpl = test_client.get("/api/prompt-template?topic=Haunted+elevator&tone=horror")
+    assert tmpl.status_code == 200
+    assert "Haunted elevator" in tmpl.json()["prompt"]
+    assert "NO message limit" in tmpl.json()["prompt"]
+
+    # 35 messages (> old 20/30 cap!) in plain Speaker: text format
+    long_dialogue = "\n".join(
+        f"{'Maya' if i % 2 == 0 else 'Alex'}: Message number {i + 1} keeping the story going!"
+        for i in range(35)
+    )
+    resp = test_client.post(
+        "/api/jobs/create-from-script",
+        json={
+            "raw_script": long_dialogue,
+            "theme": "imessage",
+            "tts_provider": "mock_ci",
+            "skip_render": True,
+        },
+    )
+    assert resp.status_code == 202
+    job_id = resp.json()["job_id"]
+    final = _wait_until_terminal(test_client, job_id)
+    assert final["status"] == "completed", final.get("error")
+
+    manifest = test_client.get(f"/api/jobs/{job_id}/manifest").json()
+    assert len(manifest["messages"]) == 35
+
+    # Keys API roundtrip
+    save = test_client.post(
+        "/api/config/keys",
+        json={"gemini_api_key": "test-gem-key", "gemini_model": "gemini-3.8-flash"},
+    )
+    assert save.status_code == 200
+    assert save.json()["has_gemini_key"] is True
+    assert save.json()["gemini_model"] == "gemini-3.8-flash"
+
+    status = test_client.get("/api/config/keys").json()
+    assert status["has_gemini_key"] is True
+    assert status["has_elevenlabs_key"] is False

@@ -26,13 +26,14 @@ class ContinueReelScreen extends StatefulWidget {
 class _ContinueReelScreenState extends State<ContinueReelScreen> {
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _instructionsController = TextEditingController();
+  final TextEditingController _customCountController = TextEditingController();
 
   String _theme = 'imessage';
   String _tone = 'dramatic';
-  String _ttsProvider = 'elevenlabs_clone';
+  String _ttsProvider = 'edge_free';
   bool _stitchOriginalReel = true;
+  bool _unlimitedLength = true;
   late bool _autoStartOnLink;
-  int _messageCount = 8;
   bool _submitting = false;
   VideoPlatform? _detectedPlatform;
   String? _lastAutoSubmittedUrl;
@@ -74,6 +75,7 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
   void dispose() {
     _urlController.dispose();
     _instructionsController.dispose();
+    _customCountController.dispose();
     super.dispose();
   }
 
@@ -139,6 +141,11 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
       return;
     }
 
+    int? count;
+    if (!_unlimitedLength) {
+      count = int.tryParse(_customCountController.text.trim());
+    }
+
     final platform = ShareReceiverService.detectPlatform(url);
     setState(() {
       _submitting = true;
@@ -153,23 +160,25 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
         stitchOriginalReel: _stitchOriginalReel,
         ttsProvider: _ttsProvider,
         extraInstructions: _instructionsController.text,
-        messageCount: _messageCount,
+        messageCount: count,
       );
       if (!mounted) return;
       final label = platform?.displayName ?? 'Video';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$label detected — continuation job started!')),
+        SnackBar(
+          content: Text(
+            '$label detected — rendering in background! You will be notified when done.',
+          ),
+        ),
       );
       widget.onJobCreated();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to submit job: $e')),
+        SnackBar(content: Text('Could not start render: $e')),
       );
     } finally {
-      if (mounted) {
-        setState(() => _submitting = false);
-      }
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -208,13 +217,13 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
           badgeText: 'INSTAGRAM REELS • TIKTOK • YOUTUBE SHORTS',
           title: 'Continue Any Short Video',
           subtitle:
-              'Just paste or share any link — ReelStory auto-detects the platform, clones speaker voices, and renders a 9:16 chat continuation over parkour.',
+              'Just paste or share any link — ReelStory auto-detects the platform and renders your unlimited-length 9:16 chat continuation in the background.',
           icon: Icons.smart_display_rounded,
         ),
         const SizedBox(height: 18),
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -223,7 +232,7 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
                   keyboardType: TextInputType.url,
                   onChanged: _onUrlChanged,
                   decoration: InputDecoration(
-                    labelText: 'Instagram Reel, TikTok, or YouTube Short URL',
+                    labelText: 'Reel, TikTok, or YouTube Short URL',
                     hintText: 'Just paste or share any link...',
                     prefixIcon: const Icon(Icons.link_rounded),
                     suffixIcon: IconButton(
@@ -275,7 +284,7 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: const Text(
-                    'Immediately detects the link and starts rendering with zero extra clicks.',
+                    'Detects the platform and starts immediately without asking.',
                   ),
                   value: _autoStartOnLink,
                   onChanged: (v) => setState(() => _autoStartOnLink = v),
@@ -284,11 +293,11 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text(
-                    'Stitch Original Video Before Continuation',
+                    'Stitch Original Video First',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: const Text(
-                    'Prepends the original Reel / TikTok / Short seamlessly before the chat starts.',
+                    'Plays the original clip right before the chat continuation.',
                   ),
                   value: _stitchOriginalReel,
                   onChanged: (v) => setState(() => _stitchOriginalReel = v),
@@ -297,15 +306,15 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Style & Voice Settings',
+                  'Style, Length & Voices',
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
@@ -329,83 +338,84 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
                         setState(() => _theme = sel.first),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: _tones.map((tone) {
-                    final selected = _tone == tone;
                     return ChoiceChip(
                       label: Text(tone.replaceAll('_', ' ').toUpperCase()),
-                      selected: selected,
+                      selected: _tone == tone,
                       onSelected: (_) => setState(() => _tone = tone),
                     );
                   }).toList(),
                 ),
                 const SizedBox(height: 16),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   value: _ttsProvider,
                   decoration: const InputDecoration(
-                    labelText: 'Voice Synthesis / Cloning Mode',
+                    labelText: 'Voice Engine',
                     prefixIcon: Icon(Icons.record_voice_over_rounded),
                   ),
                   items: const [
                     DropdownMenuItem(
-                      value: 'elevenlabs_clone',
-                      child: Text('ElevenLabs Clone (Cloud Voice Cloning)'),
+                      value: 'edge_free',
+                      child: Text('Edge Free Neural Voices (Free, No Key)'),
                     ),
                     DropdownMenuItem(
-                      value: 'edge_free',
-                      child: Text('Edge Free Neural Voices (CPU, No Key)'),
+                      value: 'elevenlabs_clone',
+                      child: Text('ElevenLabs Clone (Needs API Key)'),
                     ),
                     DropdownMenuItem(
                       value: 'gemini_tts',
-                      child: Text('Gemini 3.8 Flash TTS (Expressive)'),
+                      child: Text('Gemini 3.8 Flash TTS'),
                     ),
                     DropdownMenuItem(
                       value: 'qwen3_local',
-                      child: Text('Qwen3 Local Clone (GPU Host Only)'),
+                      child: Text('Qwen3 Local (GPU Only)'),
                     ),
                     DropdownMenuItem(
                       value: 'mock_ci',
-                      child: Text('Mock CI Audio (Offline Test)'),
+                      child: Text('Mock Test Audio'),
                     ),
                   ],
                   onChanged: (v) {
                     if (v != null) setState(() => _ttsProvider = v);
                   },
                 ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Text(
-                      'Messages: $_messageCount',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: StudioTheme.accentCyan,
-                      ),
-                    ),
-                    Expanded(
-                      child: Slider(
-                        min: 4,
-                        max: 16,
-                        divisions: 12,
-                        value: _messageCount.toDouble(),
-                        label: '$_messageCount',
-                        onChanged: (v) =>
-                            setState(() => _messageCount = v.round()),
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Unlimited / Auto Length',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'No message limit — AI writes the full continuation.',
+                  ),
+                  value: _unlimitedLength,
+                  onChanged: (v) => setState(() => _unlimitedLength = v),
                 ),
-                const SizedBox(height: 8),
+                if (!_unlimitedLength) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _customCountController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Target Number of Messages',
+                      hintText: 'e.g. 20, 40...',
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
                 TextField(
                   controller: _instructionsController,
                   maxLines: 2,
                   decoration: const InputDecoration(
-                    labelText: 'Optional Twist / Extra Direction',
+                    labelText: 'Optional Twist / Direction',
                     hintText:
-                        'e.g. Reveal that the roommate was hiding in the attic all along...',
+                        'e.g. Reveal that the roommate was hiding in the attic...',
                   ),
                 ),
               ],

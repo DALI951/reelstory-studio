@@ -1,9 +1,9 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/local_backend_manager.dart';
 import '../services/settings_store.dart';
 import '../services/update_service.dart';
 import '../theme/studio_theme.dart';
@@ -12,9 +12,11 @@ class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.settingsStore,
+    required this.localBackend,
   });
 
   final SettingsStore settingsStore;
+  final LocalBackendManager localBackend;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -22,69 +24,62 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _urlController;
-  final TextEditingController _parkourUrlController = TextEditingController();
+  final TextEditingController _geminiKeyController = TextEditingController();
+  final TextEditingController _elevenKeyController = TextEditingController();
 
   HealthInfo? _health;
   String? _healthError;
   bool _checkingHealth = false;
+  bool _scanningWifi = false;
+  bool _savingKeys = false;
   bool _checkingUpdate = false;
-  bool _uploading = false;
-  bool _downloadingParkour = false;
-  bool _generatingStarter = false;
-  String _appVersion = '1.1.0';
-  List<ParkourClip> _clips = [];
-
-  static const List<({String title, String subtitle, String url})>
-      _parkourSources = [
-    (
-      title: 'Pexels — Free Vertical Minecraft Parkour',
-      subtitle: 'Royalty-free 9:16 portrait MP4s (no login)',
-      url:
-          'https://www.pexels.com/search/videos/minecraft%20parkour/?orientation=portrait',
-    ),
-    (
-      title: 'YouTube — 9:16 No-Copyright 60fps Parkour',
-      subtitle: 'Copy any free clip link and paste below to auto-import',
-      url:
-          'https://www.youtube.com/results?search_query=vertical+minecraft+parkour+gameplay+9+16+no+copyright+60fps',
-    ),
-    (
-      title: 'Pixabay — Free Vertical Gaming Loops',
-      subtitle: 'Free HD vertical background videos',
-      url: 'https://pixabay.com/videos/search/minecraft%20parkour/',
-    ),
-  ];
+  bool _obscureKeys = true;
+  bool _hasGeminiKey = false;
+  bool _hasElevenKey = false;
+  String _appVersion = '1.2.0';
 
   @override
   void initState() {
     super.initState();
     _urlController = TextEditingController(text: widget.settingsStore.backendUrl);
-    _loadClips();
+    widget.localBackend.addListener(_onLocalBackendChanged);
     _loadAppVersion();
+    _loadKeyStatus();
+    _runHealthCheck(silent: true);
   }
 
-  Future<void> _loadAppVersion() async {
-    final ver = await UpdateService().getCurrentVersion();
+  void _onLocalBackendChanged() {
     if (mounted) {
-      setState(() => _appVersion = ver);
-    }
-  }
-
-  Future<void> _checkForUpdates() async {
-    setState(() => _checkingUpdate = true);
-    try {
-      await UpdateService().checkAndPrompt(context, force: true);
-    } finally {
-      if (mounted) {
-        setState(() => _checkingUpdate = false);
+      setState(() {});
+      if (widget.localBackend.isRunning && _health == null) {
+        _runHealthCheck(silent: true);
       }
     }
   }
 
+  Future<void> _loadAppVersion() async {
+    final ver = await UpdateService().getCurrentVersion();
+    if (mounted) setState(() => _appVersion = ver);
+  }
+
+  Future<void> _loadKeyStatus() async {
+    try {
+      final api = ReelStoryApiClient(baseUrl: widget.settingsStore.backendUrl);
+      final data = await api.getKeyStatus();
+      if (!mounted) return;
+      setState(() {
+        _hasGeminiKey = data['has_gemini_key'] == true;
+        _hasElevenKey = data['has_elevenlabs_key'] == true;
+      });
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
+    widget.localBackend.removeListener(_onLocalBackendChanged);
     _urlController.dispose();
-    _parkourUrlController.dispose();
+    _geminiKeyController.dispose();
+    _elevenKeyController.dispose();
     super.dispose();
   }
 
@@ -93,394 +88,511 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Backend URL saved: ${widget.settingsStore.backendUrl}'),
+        content: Text('Saved engine URL: ${widget.settingsStore.backendUrl}'),
       ),
     );
     await _runHealthCheck();
-    await _loadClips();
+    await _loadKeyStatus();
   }
 
-  Future<void> _runHealthCheck() async {
-    setState(() {
-      _checkingHealth = true;
-      _healthError = null;
-    });
+  Future<void> _runHealthCheck({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _checkingHealth = true;
+        _healthError = null;
+      });
+    }
     try {
       final api = ReelStoryApiClient(baseUrl: _urlController.text.trim());
       final info = await api.checkHealth();
       if (!mounted) return;
-      setState(() => _health = info);
+      setState(() {
+        _health = info;
+        _healthError = null;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _health = null;
-        _healthError = e.toString();
+        _healthError = silent ? null : e.toString();
       });
     } finally {
-      if (mounted) {
+      if (mounted && !silent) {
         setState(() => _checkingHealth = false);
       }
     }
   }
 
-  Future<void> _loadClips() async {
+  Future<void> _scanWifiForPc() async {
+    setState(() => _scanningWifi = true);
     try {
-      final api = ReelStoryApiClient(baseUrl: widget.settingsStore.backendUrl);
-      final clips = await api.listParkourClips();
+      final found = await widget.localBackend.discoverPcBackendOnWifi();
       if (!mounted) return;
-      setState(() => _clips = clips);
-    } catch (_) {}
-  }
-
-  Future<void> _openExternalUrl(String url) async {
-    final uri = Uri.parse(url);
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
-
-  Future<void> _importParkourFromUrl() async {
-    final url = _parkourUrlController.text.trim();
-    if (!url.startsWith('http')) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Paste a valid YouTube, TikTok, or direct MP4 URL.'),
-        ),
-      );
-      return;
+      if (found != null) {
+        _urlController.text = found;
+        await widget.settingsStore.setBackendUrl(found);
+        await _runHealthCheck();
+        await _loadKeyStatus();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Found PC Studio at $found!')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No PC Studio found on this Wi-Fi. Make sure ReelStory Studio is open on your PC on the same Wi-Fi.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _scanningWifi = false);
     }
+  }
 
-    setState(() => _downloadingParkour = true);
+  Future<void> _saveApiKeys() async {
+    setState(() => _savingKeys = true);
     try {
       final api = ReelStoryApiClient(baseUrl: widget.settingsStore.backendUrl);
-      final clip = await api.downloadParkourFromUrl(url: url);
-      if (!mounted) return;
-      _parkourUrlController.clear();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Imported parkour clip: ${clip.filename}'),
-        ),
+      final res = await api.saveKeys(
+        geminiApiKey: _geminiKeyController.text.trim().isNotEmpty
+            ? _geminiKeyController.text.trim()
+            : null,
+        elevenLabsApiKey: _elevenKeyController.text.trim().isNotEmpty
+            ? _elevenKeyController.text.trim()
+            : null,
       );
-      await _loadClips();
+      if (!mounted) return;
+      _geminiKeyController.clear();
+      _elevenKeyController.clear();
+      setState(() {
+        _hasGeminiKey = res['has_gemini_key'] == true;
+        _hasElevenKey = res['has_elevenlabs_key'] == true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('API keys saved securely to engine!')),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Parkour download failed: $e')),
+        SnackBar(content: Text('Could not save keys: $e')),
       );
     } finally {
-      if (mounted) {
-        setState(() => _downloadingParkour = false);
-      }
+      if (mounted) setState(() => _savingKeys = false);
     }
   }
 
-  Future<void> _generateStarterClip() async {
-    setState(() => _generatingStarter = true);
+  Future<void> _checkForUpdates() async {
+    setState(() => _checkingUpdate = true);
     try {
-      final api = ReelStoryApiClient(baseUrl: widget.settingsStore.backendUrl);
-      final clip = await api.generateStarterParkour();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Generated starter clip: ${clip.filename}')),
-      );
-      await _loadClips();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Starter generation failed: $e')),
-      );
+      await UpdateService().checkAndPrompt(context, force: true);
     } finally {
-      if (mounted) {
-        setState(() => _generatingStarter = false);
-      }
+      if (mounted) setState(() => _checkingUpdate = false);
     }
   }
 
-  Future<void> _deleteClip(String filename) async {
-    try {
-      final api = ReelStoryApiClient(baseUrl: widget.settingsStore.backendUrl);
-      await api.deleteParkourClip(filename);
-      await _loadClips();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Delete failed: $e')),
-      );
-    }
-  }
-
-  Future<void> _uploadParkourClip() async {
-    final picked = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['mp4'],
-      withData: true,
+  Future<void> _copyText(String value, String label) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$label copied: $value')),
     );
-    if (picked == null || picked.files.isEmpty) {
-      return;
-    }
-    final file = picked.files.first;
-    final bytes = file.bytes;
-    if (bytes == null || bytes.isEmpty) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not read bytes from selected MP4.')),
-      );
-      return;
-    }
-
-    setState(() => _uploading = true);
-    try {
-      final api = ReelStoryApiClient(baseUrl: widget.settingsStore.backendUrl);
-      final uploaded = await api.uploadParkourBytes(
-        filename: file.name,
-        bytes: bytes,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Uploaded parkour clip: ${uploaded.filename}')),
-      );
-      await _loadClips();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Upload failed: $e')),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _uploading = false);
-      }
-    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final isConnected = _health != null;
+
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
         const StudioHeroBanner(
-          badgeText: 'BACKEND • PARKOUR LIBRARY • AUTO-UPDATES',
+          badgeText: 'ENGINE • WI-FI SYNC • UPDATES',
           title: 'Studio Settings',
           subtitle:
-              'Connect your backend server, import or browse free 9:16 Minecraft parkour backgrounds, and keep ReelStory Studio up to date.',
+              'On Windows, the built-in engine starts automatically. On Android, tap Find PC on Wi-Fi or enter your server URL once.',
           icon: Icons.tune_rounded,
         ),
         const SizedBox(height: 18),
-        TextField(
-          controller: _urlController,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(
-            labelText: 'Backend API Base URL',
-            hintText: 'http://192.168.1.50:8000',
-            border: OutlineInputBorder(),
-            prefixIcon: Icon(Icons.dns_outlined),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: _saveUrl,
-                icon: const Icon(Icons.save_outlined),
-                label: const Text('Save URL'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _checkingHealth ? null : _runHealthCheck,
-                icon: _checkingHealth
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.health_and_safety_outlined),
-                label: const Text('Health Check'),
-              ),
-            ),
-          ],
-        ),
-        if (_health != null) ...[
-          const SizedBox(height: 14),
-          Card(
-            color: Theme.of(context).colorScheme.secondaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Backend Healthy (${_health!.appEnv})',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleSmall
-                        ?.copyWith(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 4),
-                  Text('Gemini Model: ${_health!.geminiModel}'),
-                  Text('Mock Mode: ${_health!.mockMode}'),
-                  Text('Parkour Clips: ${_health!.parkourClips}'),
-                  Text(
-                    'Available TTS: ${_health!.availableTtsProviders.join(', ')}',
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-        if (_healthError != null) ...[
-          const SizedBox(height: 14),
-          Card(
-            color: Theme.of(context).colorScheme.errorContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Text(
-                'Health check failed: $_healthError',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onErrorContainer,
-                ),
-              ),
-            ),
-          ),
-        ],
-        const Divider(height: 36),
-        Text(
-          'Minecraft Parkour Backgrounds',
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Grab free 9:16 Minecraft parkour clips below, paste a YouTube/TikTok/MP4 link to auto-import & crop to 9:16 on your backend, or upload local MP4s.',
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-        ),
-        const SizedBox(height: 12),
+
+        // 1. Engine & Connection Card
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(18),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Import Parkour Directly from URL',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _parkourUrlController,
-                  keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: 'YouTube / TikTok / Direct MP4 Parkour Link',
-                    hintText: 'https://www.youtube.com/watch?v=... or direct .mp4',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.download_for_offline_outlined),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                Row(
                   children: [
-                    FilledButton.icon(
-                      onPressed:
-                          _downloadingParkour ? null : _importParkourFromUrl,
-                      icon: _downloadingParkour
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.cloud_download_outlined),
-                      label: Text(
-                        _downloadingParkour
-                            ? 'Downloading…'
-                            : 'Import URL to Server',
+                    const Expanded(
+                      child: Text(
+                        'Engine & Connection',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: StudioTheme.textPrimary,
+                        ),
                       ),
                     ),
-                    FilledButton.tonalIcon(
-                      onPressed: _uploading ? null : _uploadParkourClip,
-                      icon: _uploading
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.upload_file),
-                      label: const Text('Upload Local MP4'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed:
-                          _generatingStarter ? null : _generateStarterClip,
-                      icon: _generatingStarter
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.auto_fix_high),
-                      label: const Text('Generate Starter Loop'),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isConnected
+                            ? const Color(0xFF0E3A2D)
+                            : const Color(0xFF3E1625),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: isConnected
+                              ? StudioTheme.accentEmerald
+                              : StudioTheme.dangerCoral,
+                        ),
+                      ),
+                      child: Text(
+                        isConnected ? 'CONNECTED' : 'OFFLINE',
+                        style: TextStyle(
+                          color: isConnected
+                              ? StudioTheme.accentEmerald
+                              : StudioTheme.dangerCoral,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 11,
+                        ),
+                      ),
                     ),
                   ],
                 ),
-                const Divider(height: 24),
-                Text(
-                  'Browse Free 9:16 Parkour Libraries',
-                  style: Theme.of(context).textTheme.titleSmall,
+                const SizedBox(height: 14),
+
+                // Windows built-in engine controls & Phone Wi-Fi link
+                if (widget.localBackend.isDesktopWindows) ...[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: StudioTheme.bgSurfaceElevated,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: StudioTheme.borderSubtle),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Built-in PC Engine',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: StudioTheme.accentCyan,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          widget.localBackend.statusMessage,
+                          style: const TextStyle(
+                            color: StudioTheme.textSecondary,
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.tonalIcon(
+                            onPressed: widget.localBackend.isStarting
+                                ? null
+                                : () async {
+                                    await widget.localBackend
+                                        .ensureLocalBackendRunning();
+                                    await _runHealthCheck();
+                                    await _loadKeyStatus();
+                                  },
+                            icon: widget.localBackend.isStarting
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.play_arrow_rounded),
+                            label: Text(
+                              widget.localBackend.isStarting
+                                  ? 'Starting Built-in Engine...'
+                                  : (widget.localBackend.isRunning
+                                      ? 'Verify Local Engine'
+                                      : 'Start Built-in Local Engine'),
+                            ),
+                          ),
+                        ),
+                        if (widget.localBackend.lanUrls.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Connect your Android phone on the same Wi-Fi:',
+                            style: TextStyle(
+                              color: StudioTheme.textSecondary,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          ...widget.localBackend.lanUrls.map(
+                            (lanUrl) => Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: SelectableText(
+                                      lanUrl,
+                                      style: const TextStyle(
+                                        color: StudioTheme.accentEmerald,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: () =>
+                                        _copyText(lanUrl, 'Wi-Fi URL'),
+                                    icon: const Icon(Icons.copy, size: 16),
+                                    label: const Text('Copy'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ] else ...[
+                  // Android / Mobile Wi-Fi auto-discovery
+                  StudioGradientButton(
+                    onPressed: _scanningWifi ? null : _scanWifiForPc,
+                    loading: _scanningWifi,
+                    icon: Icons.wifi_find_rounded,
+                    label: _scanningWifi
+                        ? 'Scanning Wi-Fi for PC Studio...'
+                        : 'Auto-Find PC Studio on Wi-Fi',
+                  ),
+                  const SizedBox(height: 14),
+                ],
+
+                TextField(
+                  controller: _urlController,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'Engine URL',
+                    hintText: 'http://192.168.0.106:8000',
+                    prefixIcon: Icon(Icons.dns_outlined),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _saveUrl,
+                      icon: const Icon(Icons.save_outlined),
+                      label: const Text('Save & Connect'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _checkingHealth ? null : _runHealthCheck,
+                      icon: _checkingHealth
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.health_and_safety_outlined),
+                      label: const Text('Test Health'),
+                    ),
+                  ],
+                ),
+                if (_health != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0E2B25),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFF1F6A58)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Engine Ready (${_health!.appEnv})',
+                          style: const TextStyle(
+                            color: StudioTheme.accentEmerald,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text('Gemini Model: ${_health!.geminiModel}'),
+                        Text('Parkour Clips: ${_health!.parkourClips}'),
+                        Text(
+                          'Voices: ${_health!.availableTtsProviders.join(', ')}',
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (_healthError != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF3E1523),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: StudioTheme.dangerCoral),
+                    ),
+                    child: Text(
+                      'Could not reach ${_urlController.text.trim()}.\n'
+                      'Make sure ReelStory Studio is running on your PC (or check your server URL).',
+                      style: const TextStyle(
+                        color: Color(0xFFFFD6DE),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // 2. Optional API Keys Card
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'AI & Voice Keys (Optional)',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: StudioTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: _obscureKeys ? 'Show keys' : 'Hide keys',
+                      onPressed: () =>
+                          setState(() => _obscureKeys = !_obscureKeys),
+                      icon: Icon(
+                        _obscureKeys
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 6),
-                ..._parkourSources.map(
-                  (src) => ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.open_in_new, size: 18),
-                    title: Text(src.title),
-                    subtitle: Text(src.subtitle),
-                    onTap: () => _openExternalUrl(src.url),
+                const Text(
+                  'Custom Script mode + Edge Free voices work with NO keys. '
+                  'Add keys here only if you want built-in Gemini writing or ElevenLabs voice cloning.',
+                  style: TextStyle(
+                    color: StudioTheme.textSecondary,
+                    fontSize: 13,
+                    height: 1.4,
                   ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _geminiKeyController,
+                  obscureText: _obscureKeys,
+                  decoration: InputDecoration(
+                    labelText: _hasGeminiKey
+                        ? 'GEMINI_API_KEY (Saved — enter new to replace)'
+                        : 'GEMINI_API_KEY (Optional)',
+                    prefixIcon: const Icon(Icons.key_rounded),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _elevenKeyController,
+                  obscureText: _obscureKeys,
+                  decoration: InputDecoration(
+                    labelText: _hasElevenKey
+                        ? 'ELEVENLABS_API_KEY (Saved — enter new to replace)'
+                        : 'ELEVENLABS_API_KEY (Optional)',
+                    prefixIcon: const Icon(Icons.record_voice_over_rounded),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.tonalIcon(
+                  onPressed: _savingKeys ? null : _saveApiKeys,
+                  icon: _savingKeys
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.lock_outline_rounded),
+                  label: Text(_savingKeys ? 'Saving...' : 'Save Keys to Engine'),
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        Text(
-          'Installed Parkour Clips (${_clips.length})',
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
-        const SizedBox(height: 6),
-        if (_clips.isEmpty)
-          const Text(
-            'No parkour MP4 clips on server yet. Import a link above, upload an MP4, or generate a starter clip.',
-          )
-        else
-          ..._clips.map(
-            (clip) => ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.video_file_outlined),
-              title: Text(clip.filename),
-              subtitle: Text(
-                '${(clip.sizeBytes / (1024 * 1024)).toStringAsFixed(2)} MB',
-              ),
-              trailing: IconButton(
-                tooltip: 'Delete clip',
-                icon: const Icon(Icons.delete_outline),
-                onPressed: () => _deleteClip(clip.filename),
-              ),
-            ),
-          ),
-        const Divider(height: 36),
+        const SizedBox(height: 16),
+
+        // 3. App Updates Card (clean vertical layout — no cramped trailing!)
         Card(
-          child: ListTile(
-            leading: const Icon(Icons.system_update_outlined),
-            title: Text('ReelStory Studio v$_appVersion'),
-            subtitle: const Text(
-              'Auto-checks GitHub Releases (DALI951/reelstory-studio) for APK & Windows Setup.exe updates.',
-            ),
-            trailing: FilledButton.tonal(
-              onPressed: _checkingUpdate ? null : _checkForUpdates,
-              child: Text(_checkingUpdate ? 'Checking…' : 'Check Updates'),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.system_update_rounded,
+                      color: StudioTheme.accentCyan,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'ReelStory Studio v$_appVersion',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: StudioTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Checks GitHub Releases (DALI951/reelstory-studio) and installs APK or Windows Setup.exe updates automatically.',
+                  style: TextStyle(
+                    color: StudioTheme.textSecondary,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.tonalIcon(
+                  onPressed: _checkingUpdate ? null : _checkForUpdates,
+                  icon: _checkingUpdate
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded),
+                  label: Text(
+                    _checkingUpdate ? 'Checking...' : 'Check Updates',
+                  ),
+                ),
+              ],
             ),
           ),
         ),

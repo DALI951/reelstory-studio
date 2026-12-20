@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reelstory_studio/main.dart';
 import 'package:reelstory_studio/models/models.dart';
 import 'package:reelstory_studio/screens/settings_screen.dart';
+import 'package:reelstory_studio/services/api_client.dart';
 import 'package:reelstory_studio/services/share_receiver_service.dart';
 import 'package:reelstory_studio/services/update_service.dart';
 
@@ -42,10 +43,25 @@ void main() {
     expect(ShareReceiverService.extractUrl('plain text with no url'), isNull);
   });
 
+  test('Master AI prompt generator includes topic and unlimited rule', () {
+    final prompt = ReelStoryApiClient.buildMasterAiPrompt(
+      topic: 'Locked inside an elevator at 2 AM',
+      tone: 'horror',
+      characters: [
+        CharacterDraft(name: 'Maya', gender: 'female', side: 'left'),
+        CharacterDraft(name: 'Alex', gender: 'male', side: 'right'),
+      ],
+    );
+    expect(prompt, contains('Locked inside an elevator at 2 AM'));
+    expect(prompt, contains('NO message limit'));
+    expect(prompt, contains('"characters"'));
+    expect(prompt, contains('"lines"'));
+  });
+
   test('UpdateService.compareVersions compares semantic versions accurately', () {
-    expect(UpdateService.compareVersions('v1.1.0', '1.0.0'), greaterThan(0));
+    expect(UpdateService.compareVersions('v1.2.0', '1.1.0'), greaterThan(0));
     expect(UpdateService.compareVersions('1.0.2', '1.0.10'), lessThan(0));
-    expect(UpdateService.compareVersions('v1.0.0', '1.0.0+1'), equals(0));
+    expect(UpdateService.compareVersions('v1.2.0', '1.2.0+3'), equals(0));
   });
 
   test('JobItem.fromJson parses completed backend job record', () {
@@ -68,7 +84,7 @@ void main() {
     expect(job.outputVideoUrl, '/outputs/job_001.mp4');
   });
 
-  testWidgets('ReelStoryApp navigates tabs and detects shared TikTok URL',
+  testWidgets('ReelStoryApp navigates all 5 tabs and detects shared TikTok URL',
       (WidgetTester tester) async {
     const channel = MethodChannel('reelstory/share');
     final receiver = ShareReceiverService(channel: channel);
@@ -78,6 +94,7 @@ void main() {
         shareReceiver: receiver,
         checkUpdatesOnStart: false,
         autoStartOnSharedLink: false,
+        enableBackgroundServices: false,
       ),
     );
     await tester.pump();
@@ -85,7 +102,6 @@ void main() {
     expect(find.text('ReelStory Studio'), findsOneWidget);
     expect(find.text('Continue Any Short Video'), findsOneWidget);
 
-    // Simulate Android MethodChannel("reelstory/share") delivering a shared TikTok link
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
       'reelstory/share',
       const StandardMethodCodec().encodeMethodCall(
@@ -101,12 +117,18 @@ void main() {
     expect(find.text('https://vm.tiktok.com/ZM9SharedClip/'), findsOneWidget);
     expect(find.text('Detected: TikTok'), findsOneWidget);
 
-    // Switch to Create Story tab
+    // Create Story tab (with Copy AI Prompt button!)
     await tester.tap(find.text('Create'));
     await tester.pump();
     expect(find.text('Create Story from Prompt'), findsOneWidget);
+    expect(find.text('Copy AI Prompt'), findsOneWidget);
 
-    // Switch to Settings tab
+    // Parkour tab
+    await tester.tap(find.text('Parkour'));
+    await tester.pump();
+    expect(find.text('Minecraft Parkour Clips'), findsOneWidget);
+
+    // Settings tab
     await tester.tap(find.text('Settings'));
     await tester.pump();
     expect(find.text('Studio Settings'), findsOneWidget);
@@ -116,12 +138,6 @@ void main() {
           matching: find.byType(Scrollable),
         )
         .first;
-    await tester.scrollUntilVisible(
-      find.text('Minecraft Parkour Backgrounds'),
-      300,
-      scrollable: settingsScrollable,
-    );
-    expect(find.text('Minecraft Parkour Backgrounds'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Check Updates'),
       300,

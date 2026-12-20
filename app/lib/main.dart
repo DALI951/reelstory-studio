@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'screens/continue_reel_screen.dart';
 import 'screens/create_story_screen.dart';
 import 'screens/jobs_screen.dart';
+import 'screens/parkour_screen.dart';
 import 'screens/settings_screen.dart';
+import 'services/job_monitor_service.dart';
+import 'services/local_backend_manager.dart';
 import 'services/settings_store.dart';
 import 'services/share_receiver_service.dart';
 import 'services/update_service.dart';
@@ -23,12 +26,14 @@ class ReelStoryApp extends StatefulWidget {
     this.settingsStore,
     this.checkUpdatesOnStart = true,
     this.autoStartOnSharedLink = true,
+    this.enableBackgroundServices = true,
   });
 
   final ShareReceiverService? shareReceiver;
   final SettingsStore? settingsStore;
   final bool checkUpdatesOnStart;
   final bool autoStartOnSharedLink;
+  final bool enableBackgroundServices;
 
   @override
   State<ReelStoryApp> createState() => _ReelStoryAppState();
@@ -37,7 +42,11 @@ class ReelStoryApp extends StatefulWidget {
 class _ReelStoryAppState extends State<ReelStoryApp> {
   late final SettingsStore _settingsStore;
   late final ShareReceiverService _shareReceiver;
+  final LocalBackendManager _localBackend = LocalBackendManager();
+  final JobMonitorService _jobMonitor = JobMonitorService();
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+  final GlobalKey<ScaffoldMessengerState> _messengerKey =
+      GlobalKey<ScaffoldMessengerState>();
   StreamSubscription<String>? _shareSub;
 
   int _selectedIndex = 0;
@@ -49,7 +58,22 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
     _settingsStore = widget.settingsStore ?? SettingsStore();
     _shareReceiver = widget.shareReceiver ?? ShareReceiverService();
     _settingsStore.addListener(_onSettingsChanged);
-    _settingsStore.load();
+    _jobMonitor.addListener(_onJobMonitorChanged);
+
+    _jobMonitor.onInAppAlert = (title, message, isError) {
+      _messengerKey.currentState?.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 5),
+          content: Text('$title — $message'),
+          action: SnackBarAction(
+            label: 'VIEW',
+            onPressed: _openJobsTab,
+          ),
+        ),
+      );
+    };
+
+    _bootServices();
 
     _shareSub = _shareReceiver.sharedUrls.listen(_handleIncomingUrl);
     _shareReceiver.initialize();
@@ -64,10 +88,35 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
     }
   }
 
-  void _onSettingsChanged() {
-    if (mounted) {
-      setState(() {});
+  Future<void> _bootServices() async {
+    await _settingsStore.load();
+    if (!widget.enableBackgroundServices) return;
+
+    await _jobMonitor.requestNotificationPermission();
+
+    if (_localBackend.isDesktopWindows) {
+      // Automatically start the bundled Windows backend engine in the background
+      unawaited(_localBackend.ensureLocalBackendRunning());
     }
+
+    _jobMonitor.configure(
+      backendUrl: _settingsStore.backendUrl,
+      startPolling: true,
+    );
+  }
+
+  void _onSettingsChanged() {
+    if (widget.enableBackgroundServices) {
+      _jobMonitor.configure(
+        backendUrl: _settingsStore.backendUrl,
+        startPolling: true,
+      );
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _onJobMonitorChanged() {
+    if (mounted) setState(() {});
   }
 
   void _handleIncomingUrl(String url) {
@@ -82,6 +131,9 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
   void dispose() {
     _shareSub?.cancel();
     _settingsStore.removeListener(_onSettingsChanged);
+    _jobMonitor.removeListener(_onJobMonitorChanged);
+    _jobMonitor.dispose();
+    _localBackend.dispose();
     if (widget.shareReceiver == null) {
       _shareReceiver.dispose();
     }
@@ -92,7 +144,24 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
   }
 
   void _openJobsTab() {
-    setState(() => _selectedIndex = 2);
+    _jobMonitor.refreshNow();
+    setState(() => _selectedIndex = 3);
+  }
+
+  void _openSettingsTab() {
+    setState(() => _selectedIndex = 4);
+  }
+
+  Widget _jobsIcon(bool selected) {
+    final activeCount = _jobMonitor.activeJobCount;
+    final icon = Icon(
+      selected ? Icons.movie_filter : Icons.movie_filter_outlined,
+    );
+    if (activeCount <= 0) return icon;
+    return Badge(
+      label: Text('$activeCount'),
+      child: icon,
+    );
   }
 
   @override
@@ -108,23 +177,29 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
         backendUrl: _settingsStore.backendUrl,
         onJobCreated: _openJobsTab,
       ),
+      ParkourScreen(
+        backendUrl: _settingsStore.backendUrl,
+      ),
       JobsScreen(
         backendUrl: _settingsStore.backendUrl,
-        isActive: _selectedIndex == 2,
+        jobMonitor: _jobMonitor,
+        onOpenSettings: _openSettingsTab,
       ),
       SettingsScreen(
         settingsStore: _settingsStore,
+        localBackend: _localBackend,
       ),
     ];
 
     return MaterialApp(
       navigatorKey: _navKey,
+      scaffoldMessengerKey: _messengerKey,
       title: 'ReelStory Studio',
       debugShowCheckedModeBanner: false,
       theme: StudioTheme.darkTheme,
       home: LayoutBuilder(
         builder: (context, constraints) {
-          final isWide = constraints.maxWidth >= 840;
+          final isWide = constraints.maxWidth >= 860;
           return Scaffold(
             appBar: AppBar(
               titleSpacing: 16,
@@ -153,36 +228,17 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  const Text(
-                    'ReelStory Studio',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.3,
-                      fontSize: 19,
+                  const Expanded(
+                    child: Text(
+                      'ReelStory Studio',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                        fontSize: 19,
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  if (isWide)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF17213B),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: StudioTheme.borderSubtle),
-                      ),
-                      child: const Text(
-                        '9:16 AI VIDEO STUDIO',
-                        style: TextStyle(
-                          color: StudioTheme.accentCyan,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.7,
-                        ),
-                      ),
-                    ),
                 ],
               ),
               bottom: const PreferredSize(
@@ -199,23 +255,28 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
                         setState(() => _selectedIndex = i),
                     labelType: NavigationRailLabelType.all,
                     minWidth: 92,
-                    destinations: const [
-                      NavigationRailDestination(
+                    destinations: [
+                      const NavigationRailDestination(
                         icon: Icon(Icons.smart_display_outlined),
                         selectedIcon: Icon(Icons.smart_display),
                         label: Text('Continue'),
                       ),
-                      NavigationRailDestination(
+                      const NavigationRailDestination(
                         icon: Icon(Icons.auto_stories_outlined),
                         selectedIcon: Icon(Icons.auto_stories),
-                        label: Text('Create Story'),
+                        label: Text('Create'),
+                      ),
+                      const NavigationRailDestination(
+                        icon: Icon(Icons.landscape_outlined),
+                        selectedIcon: Icon(Icons.landscape),
+                        label: Text('Parkour'),
                       ),
                       NavigationRailDestination(
-                        icon: Icon(Icons.movie_filter_outlined),
-                        selectedIcon: Icon(Icons.movie_filter),
-                        label: Text('Jobs'),
+                        icon: _jobsIcon(false),
+                        selectedIcon: _jobsIcon(true),
+                        label: const Text('Jobs'),
                       ),
-                      NavigationRailDestination(
+                      const NavigationRailDestination(
                         icon: Icon(Icons.settings_outlined),
                         selectedIcon: Icon(Icons.settings),
                         label: Text('Settings'),
@@ -227,7 +288,7 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
                 Expanded(
                   child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 920),
+                      constraints: const BoxConstraints(maxWidth: 900),
                       child: IndexedStack(
                         index: _selectedIndex,
                         children: screens,
@@ -243,23 +304,28 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
                     selectedIndex: _selectedIndex,
                     onDestinationSelected: (i) =>
                         setState(() => _selectedIndex = i),
-                    destinations: const [
-                      NavigationDestination(
+                    destinations: [
+                      const NavigationDestination(
                         icon: Icon(Icons.smart_display_outlined),
                         selectedIcon: Icon(Icons.smart_display),
                         label: 'Continue',
                       ),
-                      NavigationDestination(
+                      const NavigationDestination(
                         icon: Icon(Icons.auto_stories_outlined),
                         selectedIcon: Icon(Icons.auto_stories),
                         label: 'Create',
                       ),
-                      NavigationDestination(
-                        icon: Icon(Icons.movie_filter_outlined),
-                        selectedIcon: Icon(Icons.movie_filter),
-                        label: 'Jobs',
+                      const NavigationDestination(
+                        icon: Icon(Icons.landscape_outlined),
+                        selectedIcon: Icon(Icons.landscape),
+                        label: 'Parkour',
                       ),
                       NavigationDestination(
+                        icon: _jobsIcon(false),
+                        selectedIcon: _jobsIcon(true),
+                        label: 'Jobs',
+                      ),
+                      const NavigationDestination(
                         icon: Icon(Icons.settings_outlined),
                         selectedIcon: Icon(Icons.settings),
                         label: 'Settings',

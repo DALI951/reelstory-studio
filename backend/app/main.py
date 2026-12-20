@@ -16,16 +16,19 @@ from app.config import Settings, get_settings
 from app.db import JobStore
 from app.models.schema import (
     ContinueReelRequest,
+    CreateFromScriptRequest,
     CreateStoryRequest,
     HealthResponse,
     JobRecord,
     ParkourUrlRequest,
+    UpdateKeysRequest,
 )
 from app.services.parkour_fetcher import (
     CURATED_PARKOUR_SOURCES,
     download_parkour_from_url,
     generate_starter_parkour_clip,
 )
+from app.services.script_parser import build_master_ai_prompt
 from app.services.tts import list_available_tts_providers
 from app.workers.job_queue import JobQueueManager
 
@@ -84,6 +87,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/jobs/create-story", response_model=JobRecord, status_code=202)
     async def create_story_job(payload: CreateStoryRequest) -> JobRecord:
         return queue.submit_create_story(payload)
+
+    @app.post("/api/jobs/create-from-script", response_model=JobRecord, status_code=202)
+    async def create_from_script_job(payload: CreateFromScriptRequest) -> JobRecord:
+        return queue.submit_create_from_script(payload)
+
+    @app.get("/api/prompt-template")
+    def get_prompt_template(topic: str = "", tone: str = "dramatic") -> dict[str, str]:
+        return {
+            "prompt": build_master_ai_prompt(topic=topic, tone=tone),
+        }
+
+    @app.get("/api/config/keys")
+    def get_key_status() -> dict[str, Any]:
+        return {
+            "has_gemini_key": bool(cfg.gemini_api_key.strip()),
+            "has_elevenlabs_key": bool(cfg.elevenlabs_api_key.strip()),
+            "gemini_model": cfg.gemini_model,
+        }
+
+    @app.post("/api/config/keys")
+    def update_keys(payload: UpdateKeysRequest) -> dict[str, Any]:
+        if payload.gemini_api_key is not None:
+            cfg.gemini_api_key = payload.gemini_api_key.strip()
+        if payload.elevenlabs_api_key is not None:
+            cfg.elevenlabs_api_key = payload.elevenlabs_api_key.strip()
+        if payload.gemini_model is not None and payload.gemini_model.strip():
+            cfg.gemini_model = payload.gemini_model.strip()
+
+        _persist_env_updates(
+            cfg.data_dir / ".env",
+            {
+                "GEMINI_API_KEY": cfg.gemini_api_key,
+                "ELEVENLABS_API_KEY": cfg.elevenlabs_api_key,
+                "GEMINI_MODEL": cfg.gemini_model,
+            },
+        )
+        return {
+            "saved": True,
+            "has_gemini_key": bool(cfg.gemini_api_key.strip()),
+            "has_elevenlabs_key": bool(cfg.elevenlabs_api_key.strip()),
+            "gemini_model": cfg.gemini_model,
+        }
 
     @app.get("/api/jobs", response_model=list[JobRecord])
     def list_jobs(limit: int = 50) -> list[JobRecord]:
@@ -193,6 +238,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"deleted": True, "filename": safe_name}
 
     return app
+
+
+def _persist_env_updates(env_file: Path, updates: dict[str, str]) -> None:
+    env_file.parent.mkdir(parents=True, exist_ok=True)
+    existing: dict[str, str] = {}
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+            k, v = stripped.split("=", 1)
+            existing[k.strip()] = v.strip()
+    existing.update(updates)
+    lines = [f"{k}={v}" for k, v in existing.items()]
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 app = create_app()
