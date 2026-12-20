@@ -1,0 +1,8 @@
+# Optional local GPU dependencies for vocal separation and local Qwen3 voice cloning.
+# Install only on CUDA/GPU hosts:
+#   pip install -r requirements.txt -r requirements-gpu.txt
+torch>=2.3.0
+torchaudio>=2.3.0
+demucs>=4.0.1
+qwen-tts>=0.0.5
+soundfile>=0.12.1

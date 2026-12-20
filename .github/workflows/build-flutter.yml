@@ -1,0 +1,159 @@
+name: Build & Release — Flutter Client (Android + Windows)
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-flutter-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.29.3"
+
+jobs:
+  analyze-and-test:
+    name: Flutter Analyze & Widget Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: "stable"
+          cache: true
+
+      - name: Install pub dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Run flutter analyze
+        working-directory: app
+        run: flutter analyze
+
+      - name: Run flutter test
+        working-directory: app
+        run: flutter test
+
+  build-android:
+    name: Build Android Release APK
+    runs-on: ubuntu-latest
+    needs: analyze-and-test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: "stable"
+          cache: true
+
+      - name: Ensure Android Gradle scaffold while preserving custom share receiver
+        working-directory: app
+        shell: bash
+        run: |
+          mkdir -p /tmp/preserve_android
+          cp android/app/src/main/AndroidManifest.xml /tmp/preserve_android/AndroidManifest.xml
+          cp android/app/src/main/kotlin/com/reelstory/reelstory_studio/MainActivity.kt /tmp/preserve_android/MainActivity.kt
+          flutter create --platforms=android --org com.reelstory --project-name reelstory_studio .
+          cp /tmp/preserve_android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          mkdir -p android/app/src/main/kotlin/com/reelstory/reelstory_studio
+          cp /tmp/preserve_android/MainActivity.kt android/app/src/main/kotlin/com/reelstory/reelstory_studio/MainActivity.kt
+
+      - name: Build Android Release APK
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reelstory-android-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows Release ZIP
+    runs-on: windows-latest
+    needs: analyze-and-test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: "stable"
+          cache: true
+
+      - name: Ensure Windows CMake runner scaffold
+        working-directory: app
+        shell: pwsh
+        run: |
+          flutter create --platforms=windows --org com.reelstory --project-name reelstory_studio .
+
+      - name: Build Windows Release executable
+        working-directory: app
+        shell: pwsh
+        run: |
+          flutter pub get
+          flutter build windows --release
+
+      - name: Package Windows Release ZIP
+        working-directory: app
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "reelstory-windows-x64.zip" -Force
+
+      - name: Upload Windows ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reelstory-windows-zip
+          path: app/reelstory-windows-x64.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release (v* tags)
+    runs-on: ubuntu-latest
+    needs: [build-android, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: reelstory-android-apk
+          path: dist/android
+
+      - name: Download Windows ZIP artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: reelstory-windows-zip
+          path: dist/windows
+
+      - name: Create GitHub Release with Android APK and Windows ZIP
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/android/app-release.apk
+            dist/windows/reelstory-windows-x64.zip

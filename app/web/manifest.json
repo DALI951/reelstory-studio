@@ -1,0 +1,11 @@
+{
+  "name": "ReelStory Studio",
+  "short_name": "ReelStory",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#11131A",
+  "theme_color": "#6C5CE7",
+  "description": "AI Story-to-Video studio for Continue a Reel and Create Story from Prompt.",
+  "orientation": "portrait-primary",
+  "prefer_related_applications": false
+}

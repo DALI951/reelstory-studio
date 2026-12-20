@@ -1,0 +1,57 @@
+# Environment & secrets
+.env
+.env.local
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Backend runtime data
+backend/data/
+backend/storage/
+backend/*.db
+backend/*.sqlite3
+
+# Node / Remotion
+renderer/node_modules/
+renderer/out/
+renderer/build/
+renderer/.remotion/
+npm-debug.log*
+
+# Flutter / Dart / Android / Windows builds
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+app/build/
+app/android/.gradle/
+app/android/local.properties
+app/android/app/debug/
+app/android/app/profile/
+app/android/app/release/
+app/windows/flutter/ephemeral/
+app/pubspec.lock
+
+# Generated media (keep README and bundled SFX)
+assets/parkour/*.mp4
+assets/parkour/*.mov
+assets/parkour/*.mkv
+assets/parkour/*.webm
+!assets/parkour/README.md
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
