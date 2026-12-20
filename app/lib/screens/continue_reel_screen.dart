@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/api_client.dart';
+import '../services/share_receiver_service.dart';
 
 class ContinueReelScreen extends StatefulWidget {
   const ContinueReelScreen({
@@ -9,11 +10,13 @@ class ContinueReelScreen extends StatefulWidget {
     required this.backendUrl,
     required this.onJobCreated,
     this.sharedReelUrl,
+    this.autoStartDefault = true,
   });
 
   final String backendUrl;
   final String? sharedReelUrl;
   final VoidCallback onJobCreated;
+  final bool autoStartDefault;
 
   @override
   State<ContinueReelScreen> createState() => _ContinueReelScreenState();
@@ -27,8 +30,11 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
   String _tone = 'dramatic';
   String _ttsProvider = 'elevenlabs_clone';
   bool _stitchOriginalReel = true;
+  late bool _autoStartOnLink;
   int _messageCount = 8;
   bool _submitting = false;
+  VideoPlatform? _detectedPlatform;
+  String? _lastAutoSubmittedUrl;
 
   static const List<String> _tones = [
     'dramatic',
@@ -41,8 +47,9 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
   @override
   void initState() {
     super.initState();
+    _autoStartOnLink = widget.autoStartDefault;
     if (widget.sharedReelUrl != null && widget.sharedReelUrl!.isNotEmpty) {
-      _urlController.text = widget.sharedReelUrl!;
+      _applyIncomingUrl(widget.sharedReelUrl!, triggerAutoStart: _autoStartOnLink);
     }
   }
 
@@ -52,7 +59,7 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
     if (widget.sharedReelUrl != null &&
         widget.sharedReelUrl!.isNotEmpty &&
         widget.sharedReelUrl != oldWidget.sharedReelUrl) {
-      _urlController.text = widget.sharedReelUrl!;
+      _applyIncomingUrl(widget.sharedReelUrl!, triggerAutoStart: _autoStartOnLink);
     }
   }
 
@@ -63,25 +70,75 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
     super.dispose();
   }
 
+  void _applyIncomingUrl(String raw, {required bool triggerAutoStart}) {
+    final cleaned = ShareReceiverService.extractUrl(raw) ?? raw.trim();
+    final detected = ShareReceiverService.detectPlatform(cleaned);
+    _urlController.text = cleaned;
+    setState(() => _detectedPlatform = detected);
+
+    if (triggerAutoStart &&
+        detected != null &&
+        cleaned != _lastAutoSubmittedUrl &&
+        !_submitting) {
+      _lastAutoSubmittedUrl = cleaned;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_submitting) {
+          _submit();
+        }
+      });
+    }
+  }
+
+  void _onUrlChanged(String value) {
+    final detected = ShareReceiverService.detectPlatform(value);
+    if (detected != _detectedPlatform) {
+      setState(() => _detectedPlatform = detected);
+    }
+
+    // Detect pasted full short-video URLs (Instagram, TikTok, YouTube Shorts)
+    // and kick off automatically without asking.
+    final extracted = ShareReceiverService.extractUrl(value);
+    if (_autoStartOnLink &&
+        extracted != null &&
+        detected != null &&
+        detected != VideoPlatform.generic &&
+        extracted != _lastAutoSubmittedUrl &&
+        !_submitting) {
+      _lastAutoSubmittedUrl = extracted;
+      _urlController.text = extracted;
+      _urlController.selection = TextSelection.collapsed(
+        offset: extracted.length,
+      );
+      _submit();
+    }
+  }
+
   Future<void> _pasteFromClipboard() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     if (data?.text != null && data!.text!.trim().isNotEmpty) {
-      setState(() => _urlController.text = data.text!.trim());
+      _applyIncomingUrl(data.text!, triggerAutoStart: _autoStartOnLink);
     }
   }
 
   Future<void> _submit() async {
-    final url = _urlController.text.trim();
-    if (url.isEmpty || !url.startsWith('http')) {
+    final raw = _urlController.text.trim();
+    final url = ShareReceiverService.extractUrl(raw);
+    if (url == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please enter or share a valid Instagram Reel URL.'),
+          content: Text(
+            'Paste or share a valid Instagram Reel, TikTok, or YouTube Shorts link.',
+          ),
         ),
       );
       return;
     }
 
-    setState(() => _submitting = true);
+    final platform = ShareReceiverService.detectPlatform(url);
+    setState(() {
+      _submitting = true;
+      _detectedPlatform = platform;
+    });
     try {
       final api = ReelStoryApiClient(baseUrl: widget.backendUrl);
       await api.submitContinueReel(
@@ -94,8 +151,9 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
         messageCount: _messageCount,
       );
       if (!mounted) return;
+      final label = platform?.displayName ?? 'Video';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Reel continuation job queued!')),
+        SnackBar(content: Text('$label detected — continuation job started!')),
       );
       widget.onJobCreated();
     } catch (e) {
@@ -110,32 +168,46 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
     }
   }
 
+  IconData _platformIcon(VideoPlatform platform) {
+    switch (platform) {
+      case VideoPlatform.instagram:
+        return Icons.camera_alt_outlined;
+      case VideoPlatform.tiktok:
+        return Icons.music_note;
+      case VideoPlatform.youtubeShorts:
+        return Icons.play_circle_outline;
+      case VideoPlatform.generic:
+        return Icons.link;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
         Text(
-          'Continue an Instagram Reel',
+          'Continue Any Short Video',
           style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.bold,
               ),
         ),
         const SizedBox(height: 6),
         Text(
-          'Share a Reel directly from Instagram on Android or paste a link below. '
-          'Gemini watches the clip, extracts speaker voices, and renders a 9:16 chat continuation.',
+          'Paste or share an Instagram Reel, TikTok, or YouTube Short link. '
+          'ReelStory auto-detects the platform, clones speaker voices, and renders your 9:16 chat continuation automatically.',
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
         TextField(
           controller: _urlController,
           keyboardType: TextInputType.url,
+          onChanged: _onUrlChanged,
           decoration: InputDecoration(
-            labelText: 'Instagram Reel URL',
-            hintText: 'https://www.instagram.com/reel/...',
+            labelText: 'Instagram Reel, TikTok, or YouTube Short URL',
+            hintText: 'Just paste or share any link...',
             border: const OutlineInputBorder(),
             prefixIcon: const Icon(Icons.link),
             suffixIcon: IconButton(
@@ -145,15 +217,38 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 16),
-        Card(
-          child: SwitchListTile(
-            title: const Text('Stitch Original Reel Before Continuation'),
-            subtitle: const Text(
-              'Prepends the original Reel clip seamlessly before the chat messages start.',
+        if (_detectedPlatform != null) ...[
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Chip(
+              avatar: Icon(_platformIcon(_detectedPlatform!), size: 18),
+              label: Text('Detected: ${_detectedPlatform!.displayName}'),
             ),
-            value: _stitchOriginalReel,
-            onChanged: (v) => setState(() => _stitchOriginalReel = v),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Card(
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('Auto-Start on Paste / Share'),
+                subtitle: const Text(
+                  'Immediately detects the platform and generates the video with zero extra clicks.',
+                ),
+                value: _autoStartOnLink,
+                onChanged: (v) => setState(() => _autoStartOnLink = v),
+              ),
+              const Divider(height: 1),
+              SwitchListTile(
+                title: const Text('Stitch Original Video Before Continuation'),
+                subtitle: const Text(
+                  'Prepends the original Reel / TikTok / Short seamlessly before the chat starts.',
+                ),
+                value: _stitchOriginalReel,
+                onChanged: (v) => setState(() => _stitchOriginalReel = v),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 16),
@@ -257,7 +352,7 @@ class _ContinueReelScreenState extends State<ContinueReelScreen> {
                 )
               : const Icon(Icons.movie_creation_outlined),
           label: Text(
-            _submitting ? 'Submitting Job...' : 'Generate Reel Continuation',
+            _submitting ? 'Starting Job...' : 'Generate Video Continuation',
           ),
           style: FilledButton.styleFrom(
             minimumSize: const Size.fromHeight(52),

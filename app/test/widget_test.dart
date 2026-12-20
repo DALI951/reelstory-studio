@@ -3,19 +3,47 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reelstory_studio/main.dart';
 import 'package:reelstory_studio/models/models.dart';
 import 'package:reelstory_studio/services/share_receiver_service.dart';
+import 'package:reelstory_studio/services/update_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('ShareReceiverService.extractUrl parses Instagram Reel links from text', () {
-    expect(
-      ShareReceiverService.extractUrl(
-        'Check out this reel! https://www.instagram.com/reel/C8Test123/?igsh=abc',
-      ),
-      'https://www.instagram.com/reel/C8Test123/?igsh=abc',
+  test('ShareReceiverService auto-detects Instagram, TikTok, and YouTube Shorts',
+      () {
+    final igUrl = ShareReceiverService.extractUrl(
+      'Check out this reel! https://www.instagram.com/reel/C8Test123/?igsh=abc.',
     );
+    expect(igUrl, 'https://www.instagram.com/reel/C8Test123/?igsh=abc');
+    expect(
+      ShareReceiverService.detectPlatform(igUrl),
+      VideoPlatform.instagram,
+    );
+
+    final ttUrl = ShareReceiverService.extractUrl(
+      'Look at this TikTok https://vm.tiktok.com/ZM8AbCdEf/!',
+    );
+    expect(ttUrl, 'https://vm.tiktok.com/ZM8AbCdEf/');
+    expect(
+      ShareReceiverService.detectPlatform(ttUrl),
+      VideoPlatform.tiktok,
+    );
+
+    final ytUrl = ShareReceiverService.extractUrl(
+      'OMG https://youtube.com/shorts/dQw4w9WgXcQ?feature=share)',
+    );
+    expect(ytUrl, 'https://youtube.com/shorts/dQw4w9WgXcQ?feature=share');
+    expect(
+      ShareReceiverService.detectPlatform(ytUrl),
+      VideoPlatform.youtubeShorts,
+    );
+
     expect(ShareReceiverService.extractUrl('plain text with no url'), isNull);
-    expect(ShareReceiverService.extractUrl(''), isNull);
+  });
+
+  test('UpdateService.compareVersions compares semantic versions accurately', () {
+    expect(UpdateService.compareVersions('v1.1.0', '1.0.0'), greaterThan(0));
+    expect(UpdateService.compareVersions('1.0.2', '1.0.10'), lessThan(0));
+    expect(UpdateService.compareVersions('v1.0.0', '1.0.0+1'), equals(0));
   });
 
   test('JobItem.fromJson parses completed backend job record', () {
@@ -38,34 +66,38 @@ void main() {
     expect(job.outputVideoUrl, '/outputs/job_001.mp4');
   });
 
-  testWidgets('ReelStoryApp navigates tabs and receives shared Reel URL',
+  testWidgets('ReelStoryApp navigates tabs and detects shared TikTok URL',
       (WidgetTester tester) async {
     const channel = MethodChannel('reelstory/share');
     final receiver = ShareReceiverService(channel: channel);
 
-    await tester.pumpWidget(ReelStoryApp(shareReceiver: receiver));
+    await tester.pumpWidget(
+      ReelStoryApp(
+        shareReceiver: receiver,
+        checkUpdatesOnStart: false,
+        autoStartOnSharedLink: false,
+      ),
+    );
     await tester.pump();
 
     expect(find.text('ReelStory Studio'), findsOneWidget);
-    expect(find.text('Continue an Instagram Reel'), findsOneWidget);
+    expect(find.text('Continue Any Short Video'), findsOneWidget);
 
-    // Simulate Android MethodChannel("reelstory/share") delivering a shared Reel link
+    // Simulate Android MethodChannel("reelstory/share") delivering a shared TikTok link
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
       'reelstory/share',
       const StandardMethodCodec().encodeMethodCall(
         const MethodCall(
           'onSharedText',
-          'https://www.instagram.com/reel/C9SharedFromAndroid/',
+          'https://vm.tiktok.com/ZM9SharedClip/',
         ),
       ),
       (_) {},
     );
     await tester.pump();
 
-    expect(
-      find.text('https://www.instagram.com/reel/C9SharedFromAndroid/'),
-      findsOneWidget,
-    );
+    expect(find.text('https://vm.tiktok.com/ZM9SharedClip/'), findsOneWidget);
+    expect(find.text('Detected: TikTok'), findsOneWidget);
 
     // Switch to Create Story tab
     await tester.tap(find.text('Create'));
@@ -76,6 +108,7 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pump();
     expect(find.text('Studio Settings'), findsOneWidget);
+    expect(find.text('Check Updates'), findsOneWidget);
 
     receiver.dispose();
   });

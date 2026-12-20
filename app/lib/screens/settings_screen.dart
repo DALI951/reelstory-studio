@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/settings_store.dart';
+import '../services/update_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -22,7 +23,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   HealthInfo? _health;
   String? _healthError;
   bool _checkingHealth = false;
+  bool _checkingUpdate = false;
   bool _uploading = false;
+  String _appVersion = '1.0.0';
   List<ParkourClip> _clips = [];
 
   @override
@@ -30,6 +33,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _urlController = TextEditingController(text: widget.settingsStore.backendUrl);
     _loadClips();
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    final ver = await UpdateService().getCurrentVersion();
+    if (mounted) {
+      setState(() => _appVersion = ver);
+    }
+  }
+
+  Future<void> _checkForUpdates() async {
+    setState(() => _checkingUpdate = true);
+    try {
+      await UpdateService().checkAndPrompt(context, force: true);
+    } finally {
+      if (mounted) {
+        setState(() => _checkingUpdate = false);
+      }
+    }
   }
 
   @override
@@ -253,6 +275,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
+        const Divider(height: 36),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.system_update_outlined),
+            title: Text('ReelStory Studio v$_appVersion'),
+            subtitle: const Text(
+              'Auto-checks GitHub Releases (DALI951/reelstory-studio) for APK & Windows updates.',
+            ),
+            trailing: FilledButton.tonal(
+              onPressed: _checkingUpdate ? null : _checkForUpdates,
+              child: Text(_checkingUpdate ? 'Checking…' : 'Check Updates'),
+            ),
+          ),
+        ),
       ],
     );
   }

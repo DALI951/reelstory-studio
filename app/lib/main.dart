@@ -8,6 +8,7 @@ import 'screens/jobs_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/settings_store.dart';
 import 'services/share_receiver_service.dart';
+import 'services/update_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,10 +20,14 @@ class ReelStoryApp extends StatefulWidget {
     super.key,
     this.shareReceiver,
     this.settingsStore,
+    this.checkUpdatesOnStart = true,
+    this.autoStartOnSharedLink = true,
   });
 
   final ShareReceiverService? shareReceiver;
   final SettingsStore? settingsStore;
+  final bool checkUpdatesOnStart;
+  final bool autoStartOnSharedLink;
 
   @override
   State<ReelStoryApp> createState() => _ReelStoryAppState();
@@ -31,6 +36,7 @@ class ReelStoryApp extends StatefulWidget {
 class _ReelStoryAppState extends State<ReelStoryApp> {
   late final SettingsStore _settingsStore;
   late final ShareReceiverService _shareReceiver;
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   StreamSubscription<String>? _shareSub;
 
   int _selectedIndex = 0;
@@ -46,6 +52,15 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
 
     _shareSub = _shareReceiver.sharedUrls.listen(_handleIncomingUrl);
     _shareReceiver.initialize();
+
+    if (widget.checkUpdatesOnStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          UpdateService().checkAndPrompt(ctx);
+        }
+      });
+    }
   }
 
   void _onSettingsChanged() {
@@ -58,7 +73,7 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
     if (!mounted) return;
     setState(() {
       _incomingSharedUrl = url;
-      _selectedIndex = 0; // Jump straight to Continue a Reel tab
+      _selectedIndex = 0; // Jump straight to Continue tab
     });
   }
 
@@ -85,6 +100,7 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
       ContinueReelScreen(
         backendUrl: _settingsStore.backendUrl,
         sharedReelUrl: _incomingSharedUrl,
+        autoStartDefault: widget.autoStartOnSharedLink,
         onJobCreated: _openJobsTab,
       ),
       CreateStoryScreen(
@@ -101,6 +117,7 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
     ];
 
     return MaterialApp(
+      navigatorKey: _navKey,
       title: 'ReelStory Studio',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -130,7 +147,7 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
                       NavigationRailDestination(
                         icon: Icon(Icons.smart_display_outlined),
                         selectedIcon: Icon(Icons.smart_display),
-                        label: Text('Continue Reel'),
+                        label: Text('Continue'),
                       ),
                       NavigationRailDestination(
                         icon: Icon(Icons.auto_stories_outlined),

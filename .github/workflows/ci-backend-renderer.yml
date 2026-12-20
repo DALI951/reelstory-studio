@@ -80,12 +80,13 @@ jobs:
           python scripts/generate_dummy_parkour.py --output assets/parkour/dummy_parkour.mp4 --duration 15
           python scripts/smoke_render.py
 
-      - name: Upload smoke-rendered MP4 artifact
+      - name: Upload smoke-rendered MP4 artifact (optional if account quota full)
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ci-smoke-render-mp4
           path: backend/data/ci_smoke/smoke_output.mp4
-          retention-days: 7
+          retention-days: 3
 
   build-and-push-docker:
     name: Build & Push Lean CPU Backend Image (GHCR)
