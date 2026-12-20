@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelstory_studio/main.dart';
 import 'package:reelstory_studio/models/models.dart';
+import 'package:reelstory_studio/screens/settings_screen.dart';
 import 'package:reelstory_studio/services/share_receiver_service.dart';
 import 'package:reelstory_studio/services/update_service.dart';
 
@@ -109,10 +110,22 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pump();
     expect(find.text('Studio Settings'), findsOneWidget);
+    final settingsScrollable = find
+        .descendant(
+          of: find.byType(SettingsScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Minecraft Parkour Backgrounds'),
+      300,
+      scrollable: settingsScrollable,
+    );
+    expect(find.text('Minecraft Parkour Backgrounds'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Check Updates'),
       300,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: settingsScrollable,
     );
     expect(find.text('Check Updates'), findsOneWidget);
 
