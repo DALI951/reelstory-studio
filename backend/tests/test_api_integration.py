@@ -52,6 +52,25 @@ def test_parkour_upload_and_listing(test_client: TestClient) -> None:
     assert listed.status_code == 200
     assert any(c["filename"] == "mc_parkour_01.mp4" for c in listed.json()["clips"])
 
+    sources = test_client.get("/api/parkour/sources")
+    assert sources.status_code == 200
+    assert len(sources.json()["sources"]) >= 2
+
+    dl = test_client.post(
+        "/api/parkour/download-url",
+        json={"url": "https://www.youtube.com/shorts/abc123XYZ", "filename": "yt_parkour"},
+    )
+    assert dl.status_code == 201
+    assert dl.json()["filename"] == "yt_parkour.mp4"
+
+    starter = test_client.post("/api/parkour/generate-starter")
+    assert starter.status_code == 201
+    assert starter.json()["filename"] == "starter_parkour_9x16.mp4"
+
+    deleted = test_client.delete("/api/parkour/yt_parkour.mp4")
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
+
 
 def test_continue_reel_end_to_end_mock_job(test_client: TestClient) -> None:
     resp = test_client.post(

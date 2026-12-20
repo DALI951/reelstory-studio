@@ -173,6 +173,11 @@ class JobRecord(BaseModel):
     updated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
+class ParkourUrlRequest(BaseModel):
+    url: str = Field(min_length=8, description="YouTube, TikTok, or direct MP4 URL for a parkour background clip.")
+    filename: Optional[str] = Field(default=None, max_length=80)
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     app_env: str

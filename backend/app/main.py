@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -18,6 +19,12 @@ from app.models.schema import (
     CreateStoryRequest,
     HealthResponse,
     JobRecord,
+    ParkourUrlRequest,
+)
+from app.services.parkour_fetcher import (
+    CURATED_PARKOUR_SOURCES,
+    download_parkour_from_url,
+    generate_starter_parkour_clip,
 )
 from app.services.tts import list_available_tts_providers
 from app.workers.job_queue import JobQueueManager
@@ -134,6 +141,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "size_bytes": len(data),
             "path": str(dest.resolve()),
         }
+
+    @app.get("/api/parkour/sources")
+    def get_parkour_sources() -> dict[str, Any]:
+        return {"sources": CURATED_PARKOUR_SOURCES}
+
+    @app.post("/api/parkour/download-url", status_code=201)
+    async def download_parkour_url(payload: ParkourUrlRequest) -> dict[str, Any]:
+        try:
+            saved = await asyncio.to_thread(
+                download_parkour_from_url,
+                payload.url,
+                cfg.parkour_dir,
+                filename=payload.filename,
+                mock_mode=cfg.mock_mode,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        return {
+            "filename": saved.name,
+            "size_bytes": saved.stat().st_size,
+            "path": str(saved.resolve()),
+        }
+
+    @app.post("/api/parkour/generate-starter", status_code=201)
+    async def generate_starter_parkour() -> dict[str, Any]:
+        try:
+            saved = await asyncio.to_thread(
+                generate_starter_parkour_clip,
+                cfg.parkour_dir,
+                mock_mode=cfg.mock_mode,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return {
+            "filename": saved.name,
+            "size_bytes": saved.stat().st_size,
+            "path": str(saved.resolve()),
+        }
+
+    @app.delete("/api/parkour/{filename}")
+    def delete_parkour_clip(filename: str) -> dict[str, Any]:
+        safe_name = Path(filename).name
+        target = cfg.parkour_dir / safe_name
+        if not target.exists() or target.suffix.lower() != ".mp4":
+            raise HTTPException(status_code=404, detail=f"Parkour clip {safe_name!r} not found.")
+        target.unlink()
+        return {"deleted": True, "filename": safe_name}
 
     return app
 

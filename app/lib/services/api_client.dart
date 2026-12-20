@@ -145,6 +145,40 @@ class ReelStoryApiClient {
     return ParkourClip.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
   }
 
+  Future<ParkourClip> downloadParkourFromUrl({
+    required String url,
+    String? filename,
+  }) async {
+    final resp = await _client
+        .post(
+          _uri('/api/parkour/download-url'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'url': url.trim(),
+            if (filename != null && filename.trim().isNotEmpty)
+              'filename': filename.trim(),
+          }),
+        )
+        .timeout(const Duration(minutes: 3));
+    _ensureSuccess(resp);
+    return ParkourClip.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
+  }
+
+  Future<ParkourClip> generateStarterParkour() async {
+    final resp = await _client
+        .post(_uri('/api/parkour/generate-starter'))
+        .timeout(const Duration(minutes: 2));
+    _ensureSuccess(resp);
+    return ParkourClip.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
+  }
+
+  Future<void> deleteParkourClip(String filename) async {
+    final resp = await _client
+        .delete(_uri('/api/parkour/${Uri.encodeComponent(filename)}'))
+        .timeout(const Duration(seconds: 10));
+    _ensureSuccess(resp);
+  }
+
   void _ensureSuccess(http.Response resp) {
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
       return;

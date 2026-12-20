@@ -74,20 +74,22 @@ jobs:
           VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Ensure Android Gradle scaffold while preserving custom share & updater files
+      - name: Ensure Android Gradle scaffold while preserving custom share, updater & icon files
         working-directory: app
         shell: bash
         run: |
-          mkdir -p /tmp/preserve_android
+          mkdir -p /tmp/preserve_android/res
           cp android/app/src/main/AndroidManifest.xml /tmp/preserve_android/AndroidManifest.xml
           cp android/app/src/main/kotlin/com/reelstory/reelstory_studio/MainActivity.kt /tmp/preserve_android/MainActivity.kt
           cp android/app/src/main/res/xml/file_paths.xml /tmp/preserve_android/file_paths.xml
+          cp -r android/app/src/main/res/mipmap-* /tmp/preserve_android/res/
           flutter create --platforms=android --org com.reelstory --project-name reelstory_studio .
           cp /tmp/preserve_android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           mkdir -p android/app/src/main/kotlin/com/reelstory/reelstory_studio
           cp /tmp/preserve_android/MainActivity.kt android/app/src/main/kotlin/com/reelstory/reelstory_studio/MainActivity.kt
           mkdir -p android/app/src/main/res/xml
           cp /tmp/preserve_android/file_paths.xml android/app/src/main/res/xml/file_paths.xml
+          cp -r /tmp/preserve_android/res/mipmap-* android/app/src/main/res/
 
       - name: Build Android Release APK
         working-directory: app
@@ -143,11 +145,13 @@ jobs:
           $ver = $line.Matches[0].Groups[1].Value
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Ensure Windows CMake runner scaffold
+      - name: Ensure Windows CMake runner scaffold while preserving custom app_icon.ico
         working-directory: app
         shell: pwsh
         run: |
+          Copy-Item "windows/runner/resources/app_icon.ico" "$env:TEMP\reelstory_app_icon.ico" -Force
           flutter create --platforms=windows --org com.reelstory --project-name reelstory_studio .
+          Copy-Item "$env:TEMP\reelstory_app_icon.ico" "windows/runner/resources/app_icon.ico" -Force
 
       - name: Build Windows Release executable
         working-directory: app

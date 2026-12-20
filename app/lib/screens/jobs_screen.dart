@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../theme/studio_theme.dart';
 
 class JobsScreen extends StatefulWidget {
   const JobsScreen({
@@ -195,9 +196,38 @@ class _JobsScreenState extends State<JobsScreen> {
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            Chip(
-                              label: Text(job.status.toUpperCase()),
-                              visualDensity: VisualDensity.compact,
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: job.isCompleted
+                                    ? const Color(0xFF0E3A2D)
+                                    : job.isFailed
+                                        ? const Color(0xFF3E1625)
+                                        : const Color(0xFF1A2850),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: job.isCompleted
+                                      ? StudioTheme.accentEmerald
+                                      : job.isFailed
+                                          ? StudioTheme.dangerCoral
+                                          : StudioTheme.accentCyan,
+                                ),
+                              ),
+                              child: Text(
+                                job.status.toUpperCase(),
+                                style: TextStyle(
+                                  color: job.isCompleted
+                                      ? StudioTheme.accentEmerald
+                                      : job.isFailed
+                                          ? StudioTheme.dangerCoral
+                                          : StudioTheme.accentCyan,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 11,
+                                ),
+                              ),
                             ),
                             IconButton(
                               tooltip: 'Delete job',

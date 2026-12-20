@@ -9,6 +9,7 @@ import 'screens/settings_screen.dart';
 import 'services/settings_store.dart';
 import 'services/share_receiver_service.dart';
 import 'services/update_service.dart';
+import 'theme/studio_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -73,7 +74,7 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
     if (!mounted) return;
     setState(() {
       _incomingSharedUrl = url;
-      _selectedIndex = 0; // Jump straight to Continue tab
+      _selectedIndex = 0;
     });
   }
 
@@ -120,29 +121,84 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
       navigatorKey: _navKey,
       title: 'ReelStory Studio',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF6C5CE7),
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
+      theme: StudioTheme.darkTheme,
       home: LayoutBuilder(
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 840;
           return Scaffold(
             appBar: AppBar(
-              title: const Text('ReelStory Studio'),
-              centerTitle: false,
+              titleSpacing: 16,
+              title: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.asset(
+                      'assets/icon/app_icon.png',
+                      width: 34,
+                      height: 34,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          gradient: StudioTheme.brandGradient,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 22,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Text(
+                    'ReelStory Studio',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      fontSize: 19,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  if (isWide)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF17213B),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: StudioTheme.borderSubtle),
+                      ),
+                      child: const Text(
+                        '9:16 AI VIDEO STUDIO',
+                        style: TextStyle(
+                          color: StudioTheme.accentCyan,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.7,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              bottom: const PreferredSize(
+                preferredSize: Size.fromHeight(1),
+                child: Divider(height: 1),
+              ),
             ),
             body: Row(
               children: [
-                if (isWide)
+                if (isWide) ...[
                   NavigationRail(
                     selectedIndex: _selectedIndex,
                     onDestinationSelected: (i) =>
                         setState(() => _selectedIndex = i),
                     labelType: NavigationRailLabelType.all,
+                    minWidth: 92,
                     destinations: const [
                       NavigationRailDestination(
                         icon: Icon(Icons.smart_display_outlined),
@@ -166,10 +222,17 @@ class _ReelStoryAppState extends State<ReelStoryApp> {
                       ),
                     ],
                   ),
+                  const VerticalDivider(width: 1),
+                ],
                 Expanded(
-                  child: IndexedStack(
-                    index: _selectedIndex,
-                    children: screens,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 920),
+                      child: IndexedStack(
+                        index: _selectedIndex,
+                        children: screens,
+                      ),
+                    ),
                   ),
                 ),
               ],
