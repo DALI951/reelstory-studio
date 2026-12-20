@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelstory_studio/main.dart';
@@ -108,6 +109,11 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pump();
     expect(find.text('Studio Settings'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Check Updates'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('Check Updates'), findsOneWidget);
 
     receiver.dispose();
