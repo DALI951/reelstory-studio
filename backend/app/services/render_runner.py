@@ -51,6 +51,13 @@ def _stage_media_for_remotion(
     return props, stage_dir
 
 
+def _hidden_subprocess_kwargs() -> dict[str, object]:
+    kwargs: dict[str, object] = {"stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    return kwargs
+
+
 def _detect_browser_executable() -> str | None:
     env_browser = os.environ.get("REMOTION_CHROME_EXECUTABLE", "").strip()
     if env_browser and Path(env_browser).exists():
@@ -179,7 +186,7 @@ def stitch_reel_before_continuation(
         "+faststart",
         str(stitched_out_mp4),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, **_hidden_subprocess_kwargs())
     if proc.returncode != 0:
         raise RuntimeError(f"FFmpeg stitching failed ({proc.returncode}): {proc.stderr.strip()}")
     return stitched_out_mp4
@@ -212,17 +219,21 @@ def render_video_from_manifest(
     props_path.write_text(json.dumps(staged_props, indent=2), encoding="utf-8")
 
     try:
+        default_conc = "1" if os.name == "nt" else "2"
         cmd = build_remotion_command(
             props_path=props_path,
             output_mp4=continuation_mp4,
-            concurrency=int(os.environ.get("REMOTION_CONCURRENCY", "2")),
+            concurrency=int(os.environ.get("REMOTION_CONCURRENCY", default_conc)),
             renderer_dir=renderer_dir,
         )
+        render_env = {**os.environ, "CI": "true", "NO_COLOR": "1"}
         proc = subprocess.run(
             cmd,
             cwd=str(renderer_dir),
             capture_output=True,
             text=True,
+            env=render_env,
+            **_hidden_subprocess_kwargs(),
         )
         if proc.returncode != 0:
             raise RuntimeError(
