@@ -55,15 +55,29 @@ def _detect_browser_executable() -> str | None:
     env_browser = os.environ.get("REMOTION_CHROME_EXECUTABLE", "").strip()
     if env_browser and Path(env_browser).exists():
         return env_browser
+
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
     candidates = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+        r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
         "/usr/bin/chromium",
         "/usr/bin/chromium-browser",
         "/usr/bin/google-chrome",
+        "/usr/bin/brave-browser",
     ]
+    if local_app_data:
+        candidates.extend(
+            [
+                str(Path(local_app_data) / "Google" / "Chrome" / "Application" / "chrome.exe"),
+                str(Path(local_app_data) / "BraveSoftware" / "Brave-Browser" / "Application" / "brave.exe"),
+                str(Path(local_app_data) / "Microsoft" / "Edge" / "Application" / "msedge.exe"),
+                str(Path(local_app_data) / "Vivaldi" / "Application" / "vivaldi.exe"),
+            ]
+        )
     for path in candidates:
         if Path(path).exists():
             return path
@@ -103,6 +117,9 @@ def build_remotion_command(
     browser = _detect_browser_executable()
     if browser:
         cmd.append(f"--browser-executable={browser}")
+        # Full desktop browsers (Chrome/Brave/Edge) require chrome-for-testing mode in Remotion 4
+        if not browser.lower().endswith("headless-shell") and "headless-shell" not in browser.lower():
+            cmd.append("--chrome-mode=chrome-for-testing")
     if concurrency and concurrency > 0:
         cmd.append(f"--concurrency={concurrency}")
     return cmd
